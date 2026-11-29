@@ -1,0 +1,31 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.metrogram.app'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.metrogram.app"
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName "wp-0.5.12"
+    }
+
+    buildTypes {
+        release { minifyEnabled false }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+}
+
+dependencies {
+    implementation 'com.github.tdlibx:td:1.8.56'
+    implementation 'com.google.zxing:core:3.5.3'
+    implementation 'com.airbnb.android:lottie:6.4.0'
+}

@@ -1,0 +1,347 @@
+package com.metrogram.app.ui;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.view.MotionEvent;
+import android.view.View;
+import com.metrogram.app.util.ThemeManager;
+
+public class MetroCircleButton extends View {
+    public enum IconType {
+        SEARCH, SELECT, EDIT, BACK, ATTACH, EMOJI, SEND, ADD, MORE, DOWN, MENTIONS, CHAT, TO_START, CLOSE, CLEAR, DELETE, MUTE, PLAY, PAUSE, PREV, NEXT, MENU, MIC, VIDEO_NOTE, CAMERA, FLIP_CAM
+    }
+
+    private IconType icon;
+    private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private int fgColor;
+    private boolean pressed = false;
+    private String badgeText = "";
+
+    public MetroCircleButton(Context context, IconType icon) {
+        super(context);
+        this.icon = icon;
+        refreshTheme();
+    }
+
+    public void setIcon(IconType icon) {
+        this.icon = icon;
+        invalidate();
+    }
+
+    public void setBadgeText(String txt) {
+        this.badgeText = txt == null ? "" : txt;
+        invalidate();
+    }
+
+    public void setFixedColor(int color) {
+        fgColor = color;
+        strokePaint.setColor(color);
+        invalidate();
+    }
+
+    public void refreshTheme() {
+        fgColor = ThemeManager.textColor(getContext());
+        strokePaint.setStyle(Paint.Style.STROKE);
+        strokePaint.setStrokeWidth(ThemeManager.dp(getContext(), 1.9f));
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        strokePaint.setStrokeJoin(Paint.Join.ROUND);
+        strokePaint.setColor(fgColor);
+        fillPaint.setStyle(Paint.Style.FILL);
+        fillPaint.setColor(ThemeManager.getAccentColor(getContext()));
+        invalidate();
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent event) {
+        if (event.getAction() == MotionEvent.ACTION_DOWN) {
+            pressed = true;
+            invalidate();
+        } else if (event.getAction() == MotionEvent.ACTION_UP || event.getAction() == MotionEvent.ACTION_CANCEL) {
+            pressed = false;
+            invalidate();
+        }
+        return super.onTouchEvent(event);
+    }
+
+    @Override
+    protected void onDraw(Canvas c) {
+        super.onDraw(c);
+        int w = getWidth();
+        int h = getHeight();
+        if (w <= 0 || h <= 0) return;
+        float cx = w / 2f;
+        float cy = h / 2f;
+        float r = Math.min(w, h) / 2f - ThemeManager.dp(getContext(), 2f);
+
+        if (pressed) {
+            fillPaint.setColor(ThemeManager.getAccentColor(getContext()));
+            c.drawCircle(cx, cy, r, fillPaint);
+            strokePaint.setColor(0xFFFFFFFF);
+        } else {
+            strokePaint.setColor(fgColor);
+        }
+        if (icon != IconType.MORE) {
+            c.drawCircle(cx, cy, r, strokePaint);
+        }
+
+        float d = r * 0.48f;
+        switch (icon) {
+            case SEARCH: {
+                float cr = d * 0.56f;
+                c.drawCircle(cx - d * 0.16f, cy - d * 0.16f, cr, strokePaint);
+                c.drawLine(cx + cr * 0.45f, cy + cr * 0.45f, cx + d * 0.78f, cy + d * 0.78f, strokePaint);
+                break;
+            }
+            case BACK: {
+                c.drawLine(cx + d * 0.65f, cy, cx - d * 0.65f, cy, strokePaint);
+                c.drawLine(cx - d * 0.1f, cy - d * 0.55f, cx - d * 0.65f, cy, strokePaint);
+                c.drawLine(cx - d * 0.1f, cy + d * 0.55f, cx - d * 0.65f, cy, strokePaint);
+                break;
+            }
+            case SEND: {
+                Path p = new Path();
+                p.moveTo(cx - d * 0.55f, cy - d * 0.52f);
+                p.lineTo(cx + d * 0.72f, cy);
+                p.lineTo(cx - d * 0.55f, cy + d * 0.52f);
+                p.lineTo(cx - d * 0.25f, cy);
+                p.close();
+                c.drawPath(p, strokePaint);
+                break;
+            }
+            case EDIT: {
+                Path p = new Path();
+                p.moveTo(cx - d * 0.65f, cy + d * 0.65f);
+                p.lineTo(cx - d * 0.55f, cy + d * 0.25f);
+                p.lineTo(cx + d * 0.35f, cy - d * 0.65f);
+                p.lineTo(cx + d * 0.68f, cy - d * 0.32f);
+                p.lineTo(cx - d * 0.22f, cy + d * 0.58f);
+                p.close();
+                c.drawPath(p, strokePaint);
+                break;
+            }
+            case SELECT: {
+                for (int i = -1; i <= 1; i++) {
+                    float y = cy + i * d * 0.5f;
+                    c.drawLine(cx - d * 0.68f, y, cx - d * 0.45f, y + d * 0.18f, strokePaint);
+                    c.drawLine(cx - d * 0.45f, y + d * 0.18f, cx - d * 0.15f, y - d * 0.16f, strokePaint);
+                    c.drawLine(cx + d * 0.08f, y, cx + d * 0.72f, y, strokePaint);
+                }
+                break;
+            }
+            case ATTACH: {
+                Path p = new Path();
+                p.moveTo(cx + d * 0.32f, cy - d * 0.55f);
+                p.lineTo(cx - d * 0.45f, cy + d * 0.22f);
+                p.arcTo(new RectF(cx - d * 0.65f, cy + d * 0.05f, cx - d * 0.05f, cy + d * 0.65f), 135, -180, false);
+                p.lineTo(cx + d * 0.52f, cy - d * 0.18f);
+                p.arcTo(new RectF(cx + d * 0.05f, cy - d * 0.65f, cx + d * 0.65f, cy - d * 0.05f), 45, -180, false);
+                p.lineTo(cx - d * 0.25f, cy + d * 0.18f);
+                c.drawPath(p, strokePaint);
+                break;
+            }
+            case EMOJI: {
+                Paint dotP = new Paint(Paint.ANTI_ALIAS_FLAG);
+                dotP.setStyle(Paint.Style.FILL);
+                dotP.setColor(pressed ? 0xFFFFFFFF : fgColor);
+                c.drawCircle(cx - d * 0.32f, cy - d * 0.2f, d * 0.13f, dotP);
+                c.drawCircle(cx + d * 0.32f, cy - d * 0.2f, d * 0.13f, dotP);
+                RectF oval = new RectF(cx - d * 0.44f, cy - d * 0.12f, cx + d * 0.44f, cy + d * 0.52f);
+                c.drawArc(oval, 15, 150, false, strokePaint);
+                break;
+            }
+            case ADD: {
+                c.drawLine(cx - d * 0.6f, cy, cx + d * 0.6f, cy, strokePaint);
+                c.drawLine(cx, cy - d * 0.6f, cx, cy + d * 0.6f, strokePaint);
+                break;
+            }
+            case DOWN: {
+                c.drawLine(cx, cy - d * 0.6f, cx, cy + d * 0.45f, strokePaint);
+                c.drawLine(cx - d * 0.45f, cy + d * 0.02f, cx, cy + d * 0.45f, strokePaint);
+                c.drawLine(cx + d * 0.45f, cy + d * 0.02f, cx, cy + d * 0.45f, strokePaint);
+                c.drawLine(cx - d * 0.55f, cy + d * 0.7f, cx + d * 0.55f, cy + d * 0.7f, strokePaint);
+                break;
+            }
+            case TO_START: {
+                c.drawLine(cx - d * 0.55f, cy - d * 0.6f, cx + d * 0.55f, cy - d * 0.6f, strokePaint);
+                c.drawLine(cx, cy - d * 0.25f, cx, cy + d * 0.65f, strokePaint);
+                c.drawLine(cx - d * 0.42f, cy + d * 0.18f, cx, cy - d * 0.25f, strokePaint);
+                c.drawLine(cx + d * 0.42f, cy + d * 0.18f, cx, cy - d * 0.25f, strokePaint);
+                break;
+            }
+            case CLOSE: {
+                c.drawLine(cx - d * 0.48f, cy - d * 0.48f, cx + d * 0.48f, cy + d * 0.48f, strokePaint);
+                c.drawLine(cx + d * 0.48f, cy - d * 0.48f, cx - d * 0.48f, cy + d * 0.48f, strokePaint);
+                break;
+            }
+            case CHAT: {
+                Path p = new Path();
+                p.moveTo(cx - d * 0.68f, cy - d * 0.52f);
+                p.lineTo(cx + d * 0.68f, cy - d * 0.52f);
+                p.lineTo(cx + d * 0.68f, cy + d * 0.35f);
+                p.lineTo(cx - d * 0.12f, cy + d * 0.35f);
+                p.lineTo(cx - d * 0.55f, cy + d * 0.68f);
+                p.lineTo(cx - d * 0.42f, cy + d * 0.35f);
+                p.lineTo(cx - d * 0.68f, cy + d * 0.35f);
+                p.close();
+                c.drawPath(p, strokePaint);
+                break;
+            }
+            case CLEAR: {
+                c.drawLine(cx - d * 0.6f, cy - d * 0.42f, cx + d * 0.6f, cy - d * 0.42f, strokePaint);
+                c.drawLine(cx - d * 0.38f, cy, cx + d * 0.6f, cy, strokePaint);
+                c.drawLine(cx - d * 0.16f, cy + d * 0.42f, cx + d * 0.6f, cy + d * 0.42f, strokePaint);
+                break;
+            }
+            case DELETE: {
+                c.drawLine(cx - d * 0.22f, cy - d * 0.65f, cx + d * 0.22f, cy - d * 0.65f, strokePaint);
+                c.drawLine(cx - d * 0.6f, cy - d * 0.45f, cx + d * 0.6f, cy - d * 0.45f, strokePaint);
+                c.drawRect(cx - d * 0.42f, cy - d * 0.45f, cx + d * 0.42f, cy + d * 0.62f, strokePaint);
+                c.drawLine(cx - d * 0.15f, cy - d * 0.15f, cx - d * 0.15f, cy + d * 0.35f, strokePaint);
+                c.drawLine(cx + d * 0.15f, cy - d * 0.15f, cx + d * 0.15f, cy + d * 0.35f, strokePaint);
+                break;
+            }
+            case MUTE: {
+                Path sp = new Path();
+                sp.moveTo(cx - d * 0.55f, cy - d * 0.22f);
+                sp.lineTo(cx - d * 0.2f, cy - d * 0.22f);
+                sp.lineTo(cx + d * 0.25f, cy - d * 0.55f);
+                sp.lineTo(cx + d * 0.25f, cy + d * 0.55f);
+                sp.lineTo(cx - d * 0.2f, cy + d * 0.22f);
+                sp.lineTo(cx - d * 0.55f, cy + d * 0.22f);
+                sp.close();
+                c.drawPath(sp, strokePaint);
+                c.drawLine(cx - d * 0.62f, cy - d * 0.62f, cx + d * 0.62f, cy + d * 0.62f, strokePaint);
+                break;
+            }
+            case MENTIONS: {
+                Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
+                tp.setColor(pressed ? 0xFFFFFFFF : fgColor);
+                tp.setTextAlign(Paint.Align.CENTER);
+                tp.setTextSize(r * 0.95f);
+                c.drawText("@", cx, cy + r * 0.32f, tp);
+                if (!badgeText.isEmpty()) {
+                    fillPaint.setColor(ThemeManager.getAccentColor(getContext()));
+                    c.drawRect(w - ThemeManager.dp(getContext(), 14), 0, w, ThemeManager.dp(getContext(), 14), fillPaint);
+                    Paint bp = new Paint(Paint.ANTI_ALIAS_FLAG);
+                    bp.setColor(0xFFFFFFFF);
+                    bp.setTextAlign(Paint.Align.CENTER);
+                    bp.setTextSize(ThemeManager.dp(getContext(), 9.5f));
+                    c.drawText(badgeText, w - ThemeManager.dp(getContext(), 7), ThemeManager.dp(getContext(), 10.5f), bp);
+                }
+                break;
+            }
+            case MORE: {
+                Paint dp = new Paint(Paint.ANTI_ALIAS_FLAG);
+                dp.setColor(pressed ? ThemeManager.getAccentColor(getContext()) : fgColor);
+                float dr = ThemeManager.dp(getContext(), 1.8f);
+                c.drawCircle(cx - dr * 3.5f, cy, dr, dp);
+                c.drawCircle(cx, cy, dr, dp);
+                c.drawCircle(cx + dr * 3.5f, cy, dr, dp);
+                break;
+            }
+            case PLAY: {
+                Paint fp = new Paint(Paint.ANTI_ALIAS_FLAG);
+                fp.setStyle(Paint.Style.FILL);
+                fp.setColor(pressed ? 0xFFFFFFFF : fgColor);
+                Path p = new Path();
+                p.moveTo(cx - d * 0.36f, cy - d * 0.6f);
+                p.lineTo(cx + d * 0.65f, cy);
+                p.lineTo(cx - d * 0.36f, cy + d * 0.6f);
+                p.close();
+                c.drawPath(p, fp);
+                break;
+            }
+            case PAUSE: {
+                Paint fp = new Paint(Paint.ANTI_ALIAS_FLAG);
+                fp.setStyle(Paint.Style.FILL);
+                fp.setColor(pressed ? 0xFFFFFFFF : fgColor);
+                float bw = Math.max(2.5f, d * 0.32f);
+                c.drawRect(cx - d * 0.46f, cy - d * 0.56f, cx - d * 0.46f + bw, cy + d * 0.56f, fp);
+                c.drawRect(cx + d * 0.46f - bw, cy - d * 0.56f, cx + d * 0.46f, cy + d * 0.56f, fp);
+                break;
+            }
+            case PREV: {
+                Paint fp = new Paint(Paint.ANTI_ALIAS_FLAG);
+                fp.setStyle(Paint.Style.FILL);
+                fp.setColor(pressed ? 0xFFFFFFFF : fgColor);
+                float bw = Math.max(2f, d * 0.22f);
+                c.drawRect(cx - d * 0.56f, cy - d * 0.5f, cx - d * 0.56f + bw, cy + d * 0.5f, fp);
+                Path p = new Path();
+                p.moveTo(cx + d * 0.52f, cy - d * 0.5f);
+                p.lineTo(cx - d * 0.26f, cy);
+                p.lineTo(cx + d * 0.52f, cy + d * 0.5f);
+                p.close();
+                c.drawPath(p, fp);
+                break;
+            }
+            case NEXT: {
+                Paint fp = new Paint(Paint.ANTI_ALIAS_FLAG);
+                fp.setStyle(Paint.Style.FILL);
+                fp.setColor(pressed ? 0xFFFFFFFF : fgColor);
+                float bw = Math.max(2f, d * 0.22f);
+                c.drawRect(cx + d * 0.56f - bw, cy - d * 0.5f, cx + d * 0.56f, cy + d * 0.5f, fp);
+                Path p = new Path();
+                p.moveTo(cx - d * 0.52f, cy - d * 0.5f);
+                p.lineTo(cx + d * 0.26f, cy);
+                p.lineTo(cx - d * 0.52f, cy + d * 0.5f);
+                p.close();
+                c.drawPath(p, fp);
+                break;
+            }
+            case MENU: {
+                c.drawLine(cx - d * 0.56f, cy - d * 0.42f, cx + d * 0.56f, cy - d * 0.42f, strokePaint);
+                c.drawLine(cx - d * 0.56f, cy, cx + d * 0.56f, cy, strokePaint);
+                c.drawLine(cx - d * 0.56f, cy + d * 0.42f, cx + d * 0.56f, cy + d * 0.42f, strokePaint);
+                break;
+            }
+            case MIC: {
+                float mw = d * 0.28f;
+                float mh = d * 0.50f;
+                RectF micBody = new RectF(cx - mw, cy - mh - d * 0.12f, cx + mw, cy + d * 0.16f);
+                c.drawRoundRect(micBody, mw, mw, strokePaint);
+                RectF arc = new RectF(cx - d * 0.48f, cy - d * 0.25f, cx + d * 0.48f, cy + d * 0.42f);
+                c.drawArc(arc, 0, 180, false, strokePaint);
+                c.drawLine(cx, cy + d * 0.42f, cx, cy + d * 0.68f, strokePaint);
+                c.drawLine(cx - d * 0.28f, cy + d * 0.68f, cx + d * 0.28f, cy + d * 0.68f, strokePaint);
+                break;
+            }
+            case VIDEO_NOTE: {
+                c.drawCircle(cx, cy, d * 0.56f, strokePaint);
+                Paint fp = new Paint(Paint.ANTI_ALIAS_FLAG);
+                fp.setStyle(Paint.Style.FILL);
+                fp.setColor(pressed ? 0xFFFFFFFF : fgColor);
+                c.drawCircle(cx, cy, d * 0.22f, fp);
+                break;
+            }
+            case CAMERA: {
+                float bw = d * 0.68f;
+                float bh = d * 0.44f;
+                c.drawRect(cx - bw, cy - bh + d * 0.08f, cx + bw, cy + bh + d * 0.08f, strokePaint);
+                Path top = new Path();
+                top.moveTo(cx - bw * 0.45f, cy - bh + d * 0.08f);
+                top.lineTo(cx - bw * 0.25f, cy - bh - d * 0.18f);
+                top.lineTo(cx + bw * 0.25f, cy - bh - d * 0.18f);
+                top.lineTo(cx + bw * 0.45f, cy - bh + d * 0.08f);
+                c.drawPath(top, strokePaint);
+                c.drawCircle(cx, cy + d * 0.08f, d * 0.24f, strokePaint);
+                break;
+            }
+            case FLIP_CAM: {
+                float ar = d * 0.54f;
+                RectF oval = new RectF(cx - ar, cy - ar, cx + ar, cy + ar);
+                c.drawArc(oval, -150, 125, false, strokePaint);
+                c.drawArc(oval, 30, 125, false, strokePaint);
+                // Arrowheads
+                c.drawLine(cx + ar * 0.88f, cy - ar * 0.38f, cx + ar * 0.88f, cy - ar * 0.02f, strokePaint);
+                c.drawLine(cx + ar * 0.88f, cy - ar * 0.38f, cx + ar * 0.52f, cy - ar * 0.38f, strokePaint);
+                c.drawLine(cx - ar * 0.88f, cy + ar * 0.38f, cx - ar * 0.88f, cy + ar * 0.02f, strokePaint);
+                c.drawLine(cx - ar * 0.88f, cy + ar * 0.38f, cx - ar * 0.52f, cy + ar * 0.38f, strokePaint);
+                break;
+            }
+        }
+    }
+}
