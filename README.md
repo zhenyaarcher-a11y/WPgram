@@ -46,7 +46,7 @@ A pure-Java native Android Telegram client crafted in authentic **Windows Phone 
 
 * **Language**: Pure Java (Android SDK)
 
-* **Min / Target SDK**: `minSdk 24` (Android 7.0) / `targetSdk 34` (Android 14)
+* **Min / Target SDK**: `minSdk 21` (Android 5.0) / `targetSdk 34` (Android 14)
 
 * **Libraries**:
 

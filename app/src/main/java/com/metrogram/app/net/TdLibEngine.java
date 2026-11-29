@@ -299,9 +299,16 @@ public class TdLibEngine implements Client.ResultHandler {
     }
 
     public TdApi.Object callSync(TdApi.Function fn, long timeoutMs) throws Exception {
-        final CompletableFuture<TdApi.Object> fut = new CompletableFuture<>();
-        client.send(fn, fut::complete);
-        TdApi.Object res = fut.get(timeoutMs, TimeUnit.MILLISECONDS);
+        final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.atomic.AtomicReference<TdApi.Object> ref = new java.util.concurrent.atomic.AtomicReference<>();
+        client.send(fn, obj -> {
+            ref.set(obj);
+            latch.countDown();
+        });
+        if (!latch.await(timeoutMs, TimeUnit.MILLISECONDS)) {
+            throw new TimeoutException("TDLib timeout");
+        }
+        TdApi.Object res = ref.get();
         if (res instanceof TdApi.Error) {
             TdApi.Error err = (TdApi.Error) res;
             throw new Exception(err.message != null ? err.message : ("TDLib error " + err.code));
