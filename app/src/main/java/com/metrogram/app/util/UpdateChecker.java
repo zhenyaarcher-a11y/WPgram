@@ -1,0 +1,199 @@
+package com.metrogram.app.util;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.net.Uri;
+import android.os.Build;
+import android.provider.Settings;
+import android.widget.Toast;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+
+public class UpdateChecker {
+    public static final String GITHUB_OWNER = "zhenyaarcher-a11y";
+    public static final String GITHUB_REPO = "WPgram";
+    private static boolean autoCheckedThisSession = false;
+
+    public static String getCurrentVersion(Activity act) {
+        try {
+            PackageInfo pi = act.getPackageManager().getPackageInfo(act.getPackageName(), 0);
+            return pi.versionName != null ? pi.versionName : "1.0";
+        } catch (Exception e) {
+            return "1.0";
+        }
+    }
+
+    public static void check(final Activity act, final boolean manual) {
+        if (!manual) {
+            if (autoCheckedThisSession) return;
+            autoCheckedThisSession = true;
+        }
+        new Thread(() -> {
+            try {
+                URL url = new URL("https://api.github.com/repos/" + GITHUB_OWNER + "/" + GITHUB_REPO + "/releases/latest");
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(10000);
+                conn.setRequestProperty("Accept", "application/vnd.github+json");
+                conn.setRequestProperty("User-Agent", "WPgram-Android");
+                int code = conn.getResponseCode();
+                if (code != 200) {
+                    if (manual) act.runOnUiThread(() -> Toast.makeText(act, Strings.isEn(act) ? "No releases found yet" : "Релизов на GitHub пока нет", Toast.LENGTH_SHORT).show());
+                    return;
+                }
+                InputStream is = conn.getInputStream();
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+                is.close();
+                conn.disconnect();
+
+                JSONObject rel = new JSONObject(bos.toString("UTF-8"));
+                final String tag = rel.optString("tag_name", "").trim();
+                final String notes = rel.optString("body", "").trim();
+                JSONArray assets = rel.optJSONArray("assets");
+                String apkUrl = null;
+                long apkSize = 0;
+                if (assets != null) {
+                    for (int i = 0; i < assets.length(); i++) {
+                        JSONObject a = assets.optJSONObject(i);
+                        if (a == null) continue;
+                        String name = a.optString("name", "").toLowerCase(java.util.Locale.US);
+                        if (name.endsWith(".apk")) {
+                            apkUrl = a.optString("browser_download_url", "");
+                            apkSize = a.optLong("size", 0L);
+                            break;
+                        }
+                    }
+                }
+                final String localVer = getCurrentVersion(act);
+                if (apkUrl == null || apkUrl.isEmpty() || compareVersions(tag, localVer) <= 0) {
+                    if (manual) {
+                        act.runOnUiThread(() -> Toast.makeText(act,
+                            (Strings.isEn(act) ? "You are on the latest version: " : "У вас последняя версия: ") + localVer,
+                            Toast.LENGTH_SHORT).show());
+                    }
+                    return;
+                }
+                final String dlUrl = apkUrl;
+                final long dlSize = apkSize;
+                act.runOnUiThread(() -> {
+                    if (act.isFinishing()) return;
+                    String szStr = dlSize > 0 ? String.format(java.util.Locale.US, " (%.1f МБ)", dlSize / (1024.0 * 1024.0)) : "";
+                    String msg = (notes.isEmpty() ? (Strings.isEn(act) ? "New version available on GitHub." : "Доступна новая версия на GitHub.") : notes) + "\n\n" + tag + szStr;
+                    ThemeManager.alert(act)
+                        .setTitle(Strings.isEn(act) ? ("Update available " + tag) : ("Доступно обновление " + tag))
+                        .setMessage(msg)
+                        .setPositiveButton(Strings.isEn(act) ? "Download & Install" : "Скачать и установить", (d, w) -> downloadAndInstall(act, dlUrl))
+                        .setNegativeButton(Strings.isEn(act) ? "Later" : "Позже", null)
+                        .show();
+                });
+            } catch (Exception ex) {
+                if (manual) act.runOnUiThread(() -> Toast.makeText(act, Strings.isEn(act) ? "Update check failed" : "Не удалось проверить обновления", Toast.LENGTH_SHORT).show());
+            }
+        }).start();
+    }
+
+    private static void downloadAndInstall(final Activity act, final String dlUrl) {
+        final AlertDialog prog = ThemeManager.alert(act)
+            .setTitle(Strings.isEn(act) ? "Downloading update..." : "Скачивание обновления...")
+            .setMessage("0%")
+            .setCancelable(false)
+            .create();
+        prog.show();
+
+        new Thread(() -> {
+            File apkFile = new File(act.getCacheDir(), "wpgram_update.apk");
+            try {
+                URL url = new URL(dlUrl);
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setInstanceFollowRedirects(true);
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(60000);
+                if (conn.getResponseCode() == 200) {
+                    long total = conn.getContentLength();
+                    InputStream is = conn.getInputStream();
+                    FileOutputStream fos = new FileOutputStream(apkFile);
+                    byte[] buf = new byte[16384];
+                    long dl = 0;
+                    long lastUi = 0;
+                    int n;
+                    while ((n = is.read(buf)) > 0) {
+                        fos.write(buf, 0, n);
+                        dl += n;
+                        long now = System.currentTimeMillis();
+                        if (now - lastUi >= 150) {
+                            lastUi = now;
+                            final int pct = total > 0 ? (int) ((dl * 100L) / total) : -1;
+                            final String txt = pct >= 0
+                                ? String.format(java.util.Locale.US, "%d%% (%.1f / %.1f МБ)", pct, dl / (1024.0 * 1024.0), total / (1024.0 * 1024.0))
+                                : String.format(java.util.Locale.US, "%.1f МБ", dl / (1024.0 * 1024.0));
+                            act.runOnUiThread(() -> { if (prog.isShowing()) prog.setMessage(txt); });
+                        }
+                    }
+                    fos.flush();
+                    fos.close();
+                    is.close();
+                    conn.disconnect();
+                    act.runOnUiThread(() -> {
+                        if (prog.isShowing()) prog.dismiss();
+                        installApk(act, apkFile);
+                    });
+                    return;
+                }
+            } catch (Exception ignored) {}
+            act.runOnUiThread(() -> {
+                if (prog.isShowing()) prog.dismiss();
+                Toast.makeText(act, Strings.isEn(act) ? "Download error" : "Ошибка скачивания APK", Toast.LENGTH_SHORT).show();
+            });
+        }).start();
+    }
+
+    private static void installApk(Activity act, File apkFile) {
+        if (Build.VERSION.SDK_INT >= 26 && !act.getPackageManager().canRequestPackageInstalls()) {
+            Toast.makeText(act, Strings.isEn(act) ? "Allow installing updates for WPgram" : "Разрешите установку обновлений для WPgram", Toast.LENGTH_LONG).show();
+            try {
+                act.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + act.getPackageName())));
+            } catch (Exception ignored) {}
+            return;
+        }
+        try {
+            Uri uri;
+            if (Build.VERSION.SDK_INT >= 24) {
+                uri = androidx.core.content.FileProvider.getUriForFile(act, act.getPackageName() + ".fileprovider", apkFile);
+            } else {
+                uri = Uri.fromFile(apkFile);
+            }
+            Intent it = new Intent(Intent.ACTION_VIEW);
+            it.setDataAndType(uri, "application/vnd.android.package-archive");
+            it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            act.startActivity(it);
+        } catch (Exception ex) {
+            Toast.makeText(act, "Не удалось открыть установщик", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private static int compareVersions(String remoteRaw, String localRaw) {
+        String r = remoteRaw.replaceAll("_.*$", "").replaceAll("^[^0-9]*", "");
+        String l = localRaw.replaceAll("_.*$", "").replaceAll("^[^0-9]*", "");
+        if (r.isEmpty()) return 0;
+        String[] rp = r.split("[^0-9]+");
+        String[] lp = l.isEmpty() ? new String[]{"0"} : l.split("[^0-9]+");
+        int len = Math.max(rp.length, lp.length);
+        for (int i = 0; i < len; i++) {
+            int rv = (i < rp.length && !rp[i].isEmpty()) ? Integer.parseInt(rp[i]) : 0;
+            int lv = (i < lp.length && !lp[i].isEmpty()) ? Integer.parseInt(lp[i]) : 0;
+            if (rv != lv) return Integer.compare(rv, lv);
+        }
+        return 0;
+    }
+}
