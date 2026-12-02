@@ -215,7 +215,7 @@ public class MediaViewerActivity extends Activity implements TextureView.Surface
             secBadge.setBackgroundColor(0xBBFF3B30);
             secBadge.setTextSize(13);
             secBadge.setPadding(ThemeManager.dp(this, 10), ThemeManager.dp(this, 5), ThemeManager.dp(this, 10), ThemeManager.dp(this, 5));
-            secBadge.setText(ttlSec > 0 ? ("🔥 " + ttlSec + "с") : "🔥 1 просмотр");
+            secBadge.setText(ttlSec > 0 ? ("Таймер: " + ttlSec + "с") : "1 просмотр");
             FrameLayout.LayoutParams sblp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
             sblp.setMargins(0, ThemeManager.dp(this, 14), ThemeManager.dp(this, 14), 0);
             root.addView(secBadge, sblp);
@@ -228,7 +228,7 @@ public class MediaViewerActivity extends Activity implements TextureView.Surface
                             finish();
                             return;
                         }
-                        secBadge.setText("🔥 " + rem[0] + "с");
+                        secBadge.setText("Таймер: " + rem[0] + "с");
                         handler.postDelayed(this, 1000);
                     }
                 };

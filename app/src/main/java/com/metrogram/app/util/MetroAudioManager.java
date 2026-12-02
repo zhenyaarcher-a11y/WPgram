@@ -256,32 +256,49 @@ public class MetroAudioManager {
         updateService(app);
 
         final Track track = QUEUE.get(idx);
-        ApiClient.downloadToCache(app, track.url, ".ogg", file -> {
+        ApiClient.downloadToCache(app, track.url, ".ogg", downloaded -> {
             if (seq != playSeq) return;
-            loading = false;
-            if (file == null) {
+            if (downloaded == null) {
+                loading = false;
                 errorText = "Ошибка загрузки";
                 currentIndex = -1;
                 notifyListeners();
                 updateService(app);
                 return;
             }
-            try {
+            new Thread(() -> {
+                java.io.File playFile = downloaded;
+                if (OggOpusToWav.isOggFile(downloaded)) {
+                    java.io.File wav = OggOpusToWav.decodeToWav(downloaded);
+                    if (wav != null && wav.exists()) playFile = wav;
+                }
+                final java.io.File file = playFile;
+                MAIN.post(() -> {
+                    if (seq != playSeq) return;
+                    loading = false;
+                    try {
                 MediaPlayer mp = new MediaPlayer();
-                mp.setAudioStreamType(AudioManager.STREAM_MUSIC);
+                if (Build.VERSION.SDK_INT >= 21) {
+                    mp.setAudioAttributes(new android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build());
+                } else {
+                    mp.setAudioStreamType(AudioManager.STREAM_MUSIC);
+                }
                 try {
-                    activeFis = new FileInputStream(file);
-                    mp.setDataSource(activeFis.getFD(), 0, file.length());
+                    mp.setDataSource(file.getAbsolutePath());
                     mp.prepare();
                 } catch (Exception e1) {
-                    try { if (activeFis != null) activeFis.close(); } catch (Exception ignored) {}
-                    activeFis = null;
                     mp.reset();
                     mp.setAudioStreamType(AudioManager.STREAM_MUSIC);
                     try {
-                        mp.setDataSource(file.getAbsolutePath());
+                        activeFis = new FileInputStream(file);
+                        mp.setDataSource(activeFis.getFD(), 0, file.length());
                         mp.prepare();
                     } catch (Exception e2) {
+                        try { if (activeFis != null) activeFis.close(); } catch (Exception ignored) {}
+                        activeFis = null;
                         mp.reset();
                         mp.setAudioStreamType(AudioManager.STREAM_MUSIC);
                         mp.setDataSource(ApiClient.getServerUrl(app) + track.url);
@@ -303,13 +320,15 @@ public class MetroAudioManager {
                 MAIN.post(TICK);
                 notifyListeners();
                 updateService(app);
-            } catch (Exception ex) {
-                releasePlayer();
-                errorText = "Ошибка аудио";
-                currentIndex = -1;
-                notifyListeners();
-                updateService(app);
-            }
+                    } catch (Exception ex) {
+                        releasePlayer();
+                        errorText = "Ошибка аудио";
+                        currentIndex = -1;
+                        notifyListeners();
+                        updateService(app);
+                    }
+                });
+            }).start();
         });
     }
 }

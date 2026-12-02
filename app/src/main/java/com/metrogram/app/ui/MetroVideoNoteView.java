@@ -25,7 +25,7 @@ public class MetroVideoNoteView extends FrameLayout implements TextureView.Surfa
     private final TextureView textureView;
     private final ImageView thumbView;
     private final Win10DotsLoaderView loader;
-    private final TextView badgeTv;
+    private final VolumeIconView badgeTv;
     private final TextView centerPlayTv;
     private final boolean isCircle;
     private final boolean isGif;
@@ -105,13 +105,11 @@ public class MetroVideoNoteView extends FrameLayout implements TextureView.Surfa
         addView(centerPlayTv, new LayoutParams(cpSz, cpSz, Gravity.CENTER));
         centerPlayTv.setVisibility((isCircle || isGif) ? View.GONE : View.VISIBLE);
 
-        badgeTv = new TextView(ctx);
-        badgeTv.setText("🔇");
-        badgeTv.setTextSize(11);
-        badgeTv.setTextColor(0xFFFFFFFF);
+        badgeTv = new VolumeIconView(ctx);
+        badgeTv.setMuted(true);
         badgeTv.setBackgroundColor(0x88000000);
-        badgeTv.setPadding(ThemeManager.dp(ctx, 6), ThemeManager.dp(ctx, 2), ThemeManager.dp(ctx, 6), ThemeManager.dp(ctx, 2));
-        LayoutParams blp = new LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        int bSz = ThemeManager.dp(ctx, 24);
+        LayoutParams blp = new LayoutParams(bSz, bSz, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         blp.bottomMargin = ThemeManager.dp(ctx, 8);
         badgeTv.setVisibility(isCircle ? View.VISIBLE : View.GONE);
         addView(badgeTv, blp);
@@ -123,7 +121,7 @@ public class MetroVideoNoteView extends FrameLayout implements TextureView.Surfa
                     localPath = file.getAbsolutePath();
                     tryStartMediaPlayer(true);
                 } else {
-                    badgeTv.setText("Ошибка");
+                    badgeTv.setVisibility(View.GONE);
                 }
             });
             setOnClickListener(v -> {
@@ -140,7 +138,7 @@ public class MetroVideoNoteView extends FrameLayout implements TextureView.Surfa
                 if (!expanded) {
                     expandCircle(true);
                     muted = false;
-                    badgeTv.setText("🔊");
+                    badgeTv.setMuted(false);
                     if (activeMp != null) {
                         try {
                             activeMp.setLooping(false);
@@ -191,7 +189,7 @@ public class MetroVideoNoteView extends FrameLayout implements TextureView.Surfa
     private void shrinkBackToLoop() {
         if (expanded) expandCircle(false);
         muted = true;
-        badgeTv.setText("🔇");
+        badgeTv.setMuted(true);
         if (activeMp != null) {
             try {
                 activeMp.setLooping(true);
@@ -255,5 +253,41 @@ public class MetroVideoNoteView extends FrameLayout implements TextureView.Surfa
         readySurface = null;
         releasePlayer();
         return true;
+    }
+    private static class VolumeIconView extends android.view.View {
+        private final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private boolean muted = true;
+        VolumeIconView(Context c) {
+            super(c);
+            p.setColor(0xFFFFFFFF);
+            p.setStyle(android.graphics.Paint.Style.STROKE);
+            p.setStrokeWidth(ThemeManager.dp(c, 1.6f));
+            p.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+        }
+        void setMuted(boolean m) { this.muted = m; invalidate(); }
+        @Override protected void onDraw(android.graphics.Canvas c) {
+            super.onDraw(c);
+            int w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float cx = w / 2f, cy = h / 2f, d = Math.min(w, h) * 0.28f;
+            android.graphics.Path sp = new android.graphics.Path();
+            sp.moveTo(cx - d * 0.85f, cy - d * 0.35f);
+            sp.lineTo(cx - d * 0.35f, cy - d * 0.35f);
+            sp.lineTo(cx + d * 0.15f, cy - d * 0.85f);
+            sp.lineTo(cx + d * 0.15f, cy + d * 0.85f);
+            sp.lineTo(cx - d * 0.35f, cy + d * 0.35f);
+            sp.lineTo(cx - d * 0.85f, cy + d * 0.35f);
+            sp.close();
+            c.drawPath(sp, p);
+            if (muted) {
+                c.drawLine(cx + d * 0.42f, cy - d * 0.35f, cx + d * 0.92f, cy + d * 0.35f, p);
+                c.drawLine(cx + d * 0.92f, cy - d * 0.35f, cx + d * 0.42f, cy + d * 0.35f, p);
+            } else {
+                android.graphics.RectF r1 = new android.graphics.RectF(cx + d * 0.15f, cy - d * 0.45f, cx + d * 0.72f, cy + d * 0.45f);
+                c.drawArc(r1, -55, 110, false, p);
+                android.graphics.RectF r2 = new android.graphics.RectF(cx + d * 0.25f, cy - d * 0.78f, cx + d * 1.05f, cy + d * 0.78f);
+                c.drawArc(r2, -55, 110, false, p);
+            }
+        }
     }
 }

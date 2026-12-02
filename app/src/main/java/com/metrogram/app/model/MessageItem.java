@@ -33,6 +33,7 @@ public class MessageItem {
     public String stickerUrl = "";
     public String stickerTgsUrl = "";
     public String stickerVideoUrl = "";
+    public String stickerSetId = "";
     public String audioUrl = "";
     public String videoUrl = "";
     public boolean isVideoNote;
@@ -47,5 +48,6 @@ public class MessageItem {
     public long totalBytes;
     public List<String> reactions = new ArrayList<>();
     public JSONObject pollJson;
+    public JSONObject linkPreview;
     public JSONArray inlineButtons;
 }

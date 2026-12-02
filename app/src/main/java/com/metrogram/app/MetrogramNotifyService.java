@@ -25,6 +25,7 @@ public class MetrogramNotifyService extends Service {
         LocalServerManager.ensureStarted(this);
         startBgForeground();
         TdLibEngine td = TdLibEngine.get(getApplicationContext().getFilesDir());
+        td.setReadListener(chatId -> cancelChatNotification(this, String.valueOf(chatId)));
         td.setNotifyListener((chatId, title, text, type, srvMuted, isMention) -> {
             if (ChatActivity.activeChatId == chatId) return;
             String cid = String.valueOf(chatId);
@@ -50,6 +51,8 @@ public class MetrogramNotifyService extends Service {
                 .setContentTitle("WPgram")
                 .setContentText("Ожидание новых сообщений")
                 .setSmallIcon(android.R.drawable.stat_notify_chat)
+                .setGroup("wpgram_group_bg")
+                .setOngoing(true)
                 .build();
             if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(9001, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
@@ -107,12 +110,15 @@ public class MetrogramNotifyService extends Service {
          .setContentText(text)
          .setStyle(new Notification.BigTextStyle().bigText(text))
          .setSmallIcon(android.R.drawable.stat_notify_chat)
+         .setGroup("wpgram_group_msg_" + cid)
          .setAutoCancel(true)
          .setContentIntent(pi)
          .addAction(replyAction)
          .addAction(readAction);
         if (!useSys) b.setSound(null);
-        nm.notify(cid.hashCode(), b.build());
+        int notifId = cid.hashCode();
+        if (notifId == 9001 || notifId == 9002) notifId += 100;
+        nm.notify(notifId, b.build());
         if (!useSys && !"silent".equals(soundKey)) {
             WpSoundHelper.playSelectedSound(this);
         }
@@ -128,6 +134,17 @@ public class MetrogramNotifyService extends Service {
             if (am != null) am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 1200, pi);
         } catch (Exception ignored) {}
         super.onTaskRemoved(rootIntent);
+    }
+
+    public static void cancelChatNotification(android.content.Context ctx, String cid) {
+        if (ctx == null || cid == null || cid.isEmpty()) return;
+        try {
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            int notifId = cid.hashCode();
+            if (notifId == 9001 || notifId == 9002) notifId += 100;
+            nm.cancel(notifId);
+        } catch (Exception ignored) {}
     }
 
     @Override

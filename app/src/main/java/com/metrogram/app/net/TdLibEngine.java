@@ -28,6 +28,9 @@ public class TdLibEngine implements Client.ResultHandler {
     public interface NewMsgListener { void onNewIncoming(long chatId, String title, String text, String type, boolean muted, boolean isMention); }
     private NewMsgListener notifyListener;
     public void setNotifyListener(NewMsgListener l) { this.notifyListener = l; }
+    public interface ChatReadListener { void onChatRead(long chatId); }
+    private ChatReadListener readListener;
+    public void setReadListener(ChatReadListener l) { this.readListener = l; }
 
     private final Map<Long, TdApi.Chat> chats = new ConcurrentHashMap<>();
     private final Map<Long, TdApi.User> users = new ConcurrentHashMap<>();
@@ -38,6 +41,7 @@ public class TdLibEngine implements Client.ResultHandler {
     private final Map<Long, Long> chatActionTime = new ConcurrentHashMap<>();
     private final Map<Integer, TdApi.File> files = new ConcurrentHashMap<>();
     private final Map<String, TdApi.InputFile> stickerInputs = new ConcurrentHashMap<>();
+    private final Map<String, String> tgEmojiThumbMap = new ConcurrentHashMap<>();
     private final Map<Long, TdApi.Message> msgCache = new ConcurrentHashMap<>();
     private volatile boolean initialChatsLoaded = false;
 
@@ -107,7 +111,13 @@ public class TdLibEngine implements Client.ResultHandler {
             case TdApi.UpdateChatReadInbox.CONSTRUCTOR: {
                 TdApi.UpdateChatReadInbox u = (TdApi.UpdateChatReadInbox) obj;
                 TdApi.Chat c = chats.get(u.chatId);
-                if (c != null) c.unreadCount = u.unreadCount;
+                if (c != null) {
+                    c.unreadCount = u.unreadCount;
+                    c.lastReadInboxMessageId = u.lastReadInboxMessageId;
+                }
+                if (u.unreadCount == 0 && readListener != null) {
+                    try { readListener.onChatRead(u.chatId); } catch (Exception ignored) {}
+                }
                 break;
             }
             case TdApi.UpdateChatReadOutbox.CONSTRUCTOR: {
@@ -411,7 +421,7 @@ public class TdLibEngine implements Client.ResultHandler {
         }
         JSONArray pArr = new JSONArray(), gArr = new JSONArray(), cArr = new JSONArray();
         List<TdApi.Chat> list = new ArrayList<>(chats.values());
-        list.sort((a, b) -> {
+        Collections.sort(list, (a, b) -> {
             TdApi.ChatPosition pa = getMainPos(a);
             TdApi.ChatPosition pb = getMainPos(b);
             boolean pinA = pa != null && pa.isPinned;
@@ -590,8 +600,20 @@ public class TdLibEngine implements Client.ResultHandler {
                 }
             }
             if (fromMessageId == 0 && msgArr != null && msgArr.length > 0) {
-                long[] ids = new long[]{msgArr[0].id};
-                client.send(new TdApi.ViewMessages(chatId, ids, null, true), null);
+                TdApi.Chat chObj = chats.get(chatId);
+                int extra = (chObj != null && chObj.lastMessage != null) ? 1 : 0;
+                long[] ids = new long[msgArr.length + extra];
+                for (int i = 0; i < msgArr.length; i++) ids[i] = msgArr[i].id;
+                if (extra == 1) ids[msgArr.length] = chObj.lastMessage.id;
+                client.send(new TdApi.ViewMessages(chatId, ids, new TdApi.MessageSourceChatHistory(), true), null);
+                client.send(new TdApi.ReadAllChatMentions(chatId), null);
+                if (chObj != null) {
+                    chObj.unreadCount = 0;
+                    chObj.unreadMentionCount = 0;
+                }
+                if (readListener != null) {
+                    try { readListener.onChatRead(chatId); } catch (Exception ignored) {}
+                }
             }
         } catch (Exception ignored) {}
         return out;
@@ -613,6 +635,21 @@ public class TdLibEngine implements Client.ResultHandler {
         return out;
     }
 
+    public void closeChat(long chatId) {
+        try {
+            TdApi.Chat c = chats.get(chatId);
+            if (c != null && (c.unreadCount > 0 || c.unreadMentionCount > 0)) {
+                if (c.lastMessage != null) {
+                    client.send(new TdApi.ViewMessages(chatId, new long[]{c.lastMessage.id}, new TdApi.MessageSourceChatHistory(), true), null);
+                }
+                client.send(new TdApi.ReadAllChatMentions(chatId), null);
+                c.unreadCount = 0;
+                c.unreadMentionCount = 0;
+            }
+            client.send(new TdApi.CloseChat(chatId), null);
+        } catch (Exception ignored) {}
+    }
+
     public void markChatAsRead(long chatId) {
         try {
             TdApi.Chat c = chats.get(chatId);
@@ -620,9 +657,13 @@ public class TdLibEngine implements Client.ResultHandler {
                 try { c = (TdApi.Chat) callSync(new TdApi.GetChat(chatId), 1500); } catch (Exception ignored) {}
             }
             if (c != null && c.lastMessage != null) {
-                client.send(new TdApi.ViewMessages(chatId, new long[]{c.lastMessage.id}, null, true), null);
+                client.send(new TdApi.ViewMessages(chatId, new long[]{c.lastMessage.id}, new TdApi.MessageSourceChatHistory(), true), null);
             }
             client.send(new TdApi.ReadAllChatMentions(chatId), null);
+            if (c != null) {
+                c.unreadCount = 0;
+                c.unreadMentionCount = 0;
+            }
         } catch (Exception ignored) {}
     }
 
@@ -780,27 +821,59 @@ public class TdLibEngine implements Client.ResultHandler {
         return out;
     }
 
-    public void toggleReaction(long chatId, long msgId, String emoji) {
-        if (emoji == null || emoji.isEmpty()) return;
+    public JSONObject toggleReaction(long chatId, long msgId, String emoji) {
+        JSONObject out = new JSONObject();
+        if (emoji == null || emoji.isEmpty()) return out;
+        String cleanEmoji = emoji.replace("\uFE0F", "");
         try {
             TdApi.Message msg = msgCache.get(msgId);
+            if (msg == null) {
+                try { msg = (TdApi.Message) callSync(new TdApi.GetMessage(chatId, msgId), 2000); } catch (Exception ignored) {}
+                if (msg != null) msgCache.put(msgId, msg);
+            }
             boolean alreadyChosen = false;
+            String matchedEmoji = cleanEmoji;
             if (msg != null && msg.interactionInfo != null && msg.interactionInfo.reactions != null && msg.interactionInfo.reactions.reactions != null) {
                 for (TdApi.MessageReaction mr : msg.interactionInfo.reactions.reactions) {
-                    if (mr != null && mr.isChosen && mr.type instanceof TdApi.ReactionTypeEmoji
-                        && emoji.equals(((TdApi.ReactionTypeEmoji) mr.type).emoji)) {
-                        alreadyChosen = true;
-                        break;
+                    if (mr != null && mr.isChosen && mr.type instanceof TdApi.ReactionTypeEmoji) {
+                        String re = ((TdApi.ReactionTypeEmoji) mr.type).emoji;
+                        if (emoji.equals(re) || cleanEmoji.equals(re.replace("\uFE0F", ""))) {
+                            alreadyChosen = true;
+                            matchedEmoji = re;
+                            break;
+                        }
                     }
                 }
             }
-            TdApi.ReactionTypeEmoji rt = new TdApi.ReactionTypeEmoji(emoji);
             if (alreadyChosen) {
-                callSync(new TdApi.RemoveMessageReaction(chatId, msgId, rt), 6000);
+                callSync(new TdApi.RemoveMessageReaction(chatId, msgId, new TdApi.ReactionTypeEmoji(matchedEmoji)), 6000);
             } else {
-                callSync(new TdApi.AddMessageReaction(chatId, msgId, rt, false, true), 6000);
+                TdApi.Object rRes = callSync(new TdApi.AddMessageReaction(chatId, msgId, new TdApi.ReactionTypeEmoji(cleanEmoji), false, true), 6000);
+                if (rRes instanceof TdApi.Error && !cleanEmoji.equals(emoji)) {
+                    callSync(new TdApi.AddMessageReaction(chatId, msgId, new TdApi.ReactionTypeEmoji(emoji), false, true), 6000);
+                }
             }
+            try { Thread.sleep(120); } catch (Exception ignored) {}
+            TdApi.Message fresh = (TdApi.Message) callSync(new TdApi.GetMessage(chatId, msgId), 2500);
+            if (fresh != null) {
+                msgCache.put(msgId, fresh);
+                JSONArray rxArr = new JSONArray();
+                if (fresh.interactionInfo != null && fresh.interactionInfo.reactions != null && fresh.interactionInfo.reactions.reactions != null) {
+                    for (TdApi.MessageReaction mr : fresh.interactionInfo.reactions.reactions) {
+                        if (mr != null && mr.type instanceof TdApi.ReactionTypeEmoji) {
+                            JSONObject ro = new JSONObject();
+                            ro.put("emoji", ((TdApi.ReactionTypeEmoji) mr.type).emoji);
+                            ro.put("count", mr.totalCount);
+                            ro.put("chosen", mr.isChosen);
+                            rxArr.put(ro);
+                        }
+                    }
+                }
+                out.put("reactions", rxArr);
+            }
+            out.put("ok", true);
         } catch (Exception ignored) {}
+        return out;
     }
 
     public void pinMessage(long chatId, long msgId) {
@@ -818,13 +891,104 @@ public class TdLibEngine implements Client.ResultHandler {
         try { callSync(new TdApi.DeleteMessages(chatId, new long[]{msgId}, true), 6000); } catch (Exception ignored) {}
     }
 
+    public void deleteMessages(long chatId, String msgIdsCsv) {
+        if (msgIdsCsv == null || msgIdsCsv.isEmpty()) return;
+        List<Long> ids = new ArrayList<>();
+        for (String p : msgIdsCsv.split(",")) {
+            try { long id = Long.parseLong(p.trim()); if (id > 0) ids.add(id); } catch (Exception ignored) {}
+        }
+        if (ids.isEmpty()) return;
+        long[] arr = new long[ids.size()];
+        for (int i = 0; i < ids.size(); i++) arr[i] = ids.get(i);
+        try { callSync(new TdApi.DeleteMessages(chatId, arr, true), 8000); } catch (Exception ignored) {}
+    }
+
     public void clearHistory(long chatId) {
         try { callSync(new TdApi.DeleteChatHistory(chatId, false, true), 8000); } catch (Exception ignored) {}
     }
 
     public void deleteChat(long chatId) {
-        try { callSync(new TdApi.LeaveChat(chatId), 6000); } catch (Exception ignored) {}
-        try { callSync(new TdApi.DeleteChat(chatId), 6000); } catch (Exception ignored) {}
+        TdApi.Chat c = chats.get(chatId);
+        boolean isPrivOrSecret = (c != null && (c.type instanceof TdApi.ChatTypePrivate || c.type instanceof TdApi.ChatTypeSecret));
+        if (!isPrivOrSecret) {
+            try { callSync(new TdApi.LeaveChat(chatId), 6000); } catch (Exception ignored) {}
+        }
+        try { callSync(new TdApi.DeleteChatHistory(chatId, true, false), 6000); } catch (Exception ignored) {}
+        try { callSync(new TdApi.DeleteChat(chatId), 4000); } catch (Exception ignored) {}
+        chats.remove(chatId);
+    }
+
+    public void togglePinChat(long chatId) {
+        TdApi.Chat c = chats.get(chatId);
+        if (c == null) {
+            try { c = (TdApi.Chat) callSync(new TdApi.GetChat(chatId), 1500); } catch (Exception ignored) {}
+        }
+        TdApi.ChatPosition mp = getMainPos(c);
+        boolean nextPin = !(mp != null && mp.isPinned);
+        try {
+            callSync(new TdApi.ToggleChatIsPinned(new TdApi.ChatListMain(), chatId, nextPin), 5000);
+            if (mp != null) mp.isPinned = nextPin;
+        } catch (Exception ignored) {}
+    }
+
+    private static void collectDirStats(File dir, long[] res) {
+        if (dir == null || !dir.exists()) return;
+        File[] list = dir.listFiles();
+        if (list == null) return;
+        for (File f : list) {
+            if (f.isDirectory()) collectDirStats(f, res);
+            else if (f.isFile()) {
+                res[0] += f.length();
+                res[1] += 1;
+            }
+        }
+    }
+
+    private static void deleteDirContents(File dir) {
+        if (dir == null || !dir.exists()) return;
+        File[] list = dir.listFiles();
+        if (list == null) return;
+        for (File f : list) {
+            if (f.isDirectory()) {
+                deleteDirContents(f);
+                f.delete();
+            } else {
+                f.delete();
+            }
+        }
+    }
+
+    public JSONObject getStorageStats() {
+        JSONObject out = new JSONObject();
+        long[] stats = new long[2];
+        try {
+            File tdFiles = new File(baseDir, "files");
+            collectDirStats(tdFiles, stats);
+            out.put("tdlib_bytes", stats[0]);
+            out.put("tdlib_files", stats[1]);
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    public JSONObject clearCache() {
+        JSONObject out = new JSONObject();
+        try {
+            TdApi.OptimizeStorage opt = new TdApi.OptimizeStorage();
+            opt.size = 0;
+            opt.ttl = 0;
+            opt.count = 0;
+            opt.immunityDelay = 0;
+            opt.chatLimit = 200;
+            try { callSync(opt, 10000); } catch (Exception ignored) {}
+            File tdFiles = new File(baseDir, "files");
+            deleteDirContents(tdFiles);
+            files.clear();
+            stickerInputs.clear();
+            out.put("ok", true);
+        } catch (Exception e) {
+            try { out.put("ok", false); } catch (Exception ignored) {}
+        }
+        return out;
     }
 
     public JSONArray searchInChat(long chatId, String q) {
@@ -901,7 +1065,20 @@ public class TdLibEngine implements Client.ResultHandler {
             o.put("text", txt);
             o.put("html", extractContentHtml(m.content, txt));
 
-            if (m.content instanceof TdApi.MessagePhoto) {
+            if (m.content instanceof TdApi.MessageText) {
+                TdApi.MessageText mt = (TdApi.MessageText) m.content;
+                if (mt.linkPreview != null) {
+                    TdApi.LinkPreview lp = mt.linkPreview;
+                    JSONObject lpo = new JSONObject();
+                    lpo.put("url", lp.url != null ? lp.url : "");
+                    lpo.put("site", lp.siteName != null ? lp.siteName : "");
+                    lpo.put("title", lp.title != null ? lp.title : "");
+                    lpo.put("desc", (lp.description != null && lp.description.text != null) ? lp.description.text : "");
+                    String lpPhoto = extractLinkPreviewPhotoUrl(lp.type);
+                    if (!lpPhoto.isEmpty()) lpo.put("photo", lpPhoto);
+                    o.put("link_preview", lpo);
+                }
+            } else if (m.content instanceof TdApi.MessagePhoto) {
                 TdApi.MessagePhoto mp = (TdApi.MessagePhoto) m.content;
                 if (mp.photo != null && mp.photo.sizes.length > 0) {
                     TdApi.File pf = mp.photo.sizes[mp.photo.sizes.length - 1].photo;
@@ -936,6 +1113,7 @@ public class TdLibEngine implements Client.ResultHandler {
                     String su = (ms.sticker.sticker.remote != null && ms.sticker.sticker.remote.uniqueId != null)
                         ? "&u=" + ms.sticker.sticker.remote.uniqueId : "";
                     o.put("sticker_url", "/sticker?file_id=td_" + sfid + su);
+                    if (ms.sticker.setId != 0) o.put("sticker_set_id", String.valueOf(ms.sticker.setId));
                     if (ms.sticker.format instanceof TdApi.StickerFormatTgs) {
                         o.put("sticker_tgs_url", "/file?file_id=" + fileUrlParam(ms.sticker.sticker));
                     } else if (ms.sticker.format instanceof TdApi.StickerFormatWebm) {
@@ -1153,26 +1331,51 @@ public class TdLibEngine implements Client.ResultHandler {
         if (c == null) return "";
         if (c instanceof TdApi.MessagePhoto) {
             String cap = ((TdApi.MessagePhoto) c).caption.text;
-            return cap.isEmpty() ? "📷 Фото" : ("📷 " + cap);
+            return cap.isEmpty() ? "Фото" : ("Фото: " + cap);
         }
         if (c instanceof TdApi.MessageVideo) {
             String cap = ((TdApi.MessageVideo) c).caption.text;
-            return cap.isEmpty() ? "🎬 Видео" : ("🎬 " + cap);
+            return cap.isEmpty() ? "Видео" : ("Видео: " + cap);
         }
-        if (c instanceof TdApi.MessageVideoNote) return "🎥 Видеосообщение";
+        if (c instanceof TdApi.MessageVideoNote) return "Видеосообщение";
         if (c instanceof TdApi.MessageSticker) {
             String emo = ((TdApi.MessageSticker) c).sticker != null ? ((TdApi.MessageSticker) c).sticker.emoji : "";
-            return emo.isEmpty() ? "🎨 Стикер" : (emo + " Стикер");
+            return "Стикер";
         }
-        if (c instanceof TdApi.MessageVoiceNote) return "🎤 Голосовое сообщение";
+        if (c instanceof TdApi.MessageVoiceNote) return "Голосовое сообщение";
         if (c instanceof TdApi.MessageAudio) {
             String t = ((TdApi.MessageAudio) c).audio.title;
-            return t.isEmpty() ? "🎵 Аудио" : ("🎵 " + t);
+            return t.isEmpty() ? "Аудио" : ("Аудио: " + t);
         }
         return extractContentText(c);
     }
 
-    private static String extractContentHtml(TdApi.MessageContent c, String fallbackTxt) {
+    private String extractLinkPreviewPhotoUrl(TdApi.LinkPreviewType type) {
+        if (type == null) return "";
+        try {
+            java.lang.reflect.Field pf = type.getClass().getField("photo");
+            Object pv = pf.get(type);
+            if (pv instanceof TdApi.Photo) {
+                TdApi.Photo ph = (TdApi.Photo) pv;
+                if (ph.sizes != null && ph.sizes.length > 0) {
+                    TdApi.File f = ph.sizes[ph.sizes.length - 1].photo;
+                    TdApi.File lf = files.get(f.id);
+                    if (lf != null) f = lf;
+                    return "/photo?file_id=" + fileUrlParam(f);
+                }
+            }
+        } catch (Throwable ignored) {}
+        try {
+            java.lang.reflect.Field tf = type.getClass().getField("thumbnail");
+            Object tv = tf.get(type);
+            if (tv instanceof TdApi.Thumbnail && ((TdApi.Thumbnail) tv).file != null) {
+                return "/photo?file_id=" + fileUrlParam(((TdApi.Thumbnail) tv).file);
+            }
+        } catch (Throwable ignored) {}
+        return "";
+    }
+
+    private String extractContentHtml(TdApi.MessageContent c, String fallbackTxt) {
         TdApi.FormattedText ft = null;
         if (c instanceof TdApi.MessageText) ft = ((TdApi.MessageText) c).text;
         else if (c instanceof TdApi.MessagePhoto) ft = ((TdApi.MessagePhoto) c).caption;
@@ -1184,7 +1387,40 @@ public class TdLibEngine implements Client.ResultHandler {
         return fallbackTxt;
     }
 
-    private static String formattedTextToHtml(TdApi.FormattedText ft) {
+    private final Map<Long, String> customEmojiUrls = new ConcurrentHashMap<>();
+
+    private void preloadCustomEmojis(TdApi.FormattedText ft) {
+        if (ft == null || ft.entities == null) return;
+        List<Long> missing = new ArrayList<>();
+        for (TdApi.TextEntity e : ft.entities) {
+            if (e != null && e.type instanceof TdApi.TextEntityTypeCustomEmoji) {
+                long ceId = ((TdApi.TextEntityTypeCustomEmoji) e.type).customEmojiId;
+                if (!customEmojiUrls.containsKey(ceId) && !missing.contains(ceId)) {
+                    missing.add(ceId);
+                }
+            }
+        }
+        if (missing.isEmpty()) return;
+        try {
+            long[] ids = new long[missing.size()];
+            for (int i = 0; i < missing.size(); i++) ids[i] = missing.get(i);
+            TdApi.Stickers res = (TdApi.Stickers) callSync(new TdApi.GetCustomEmojiStickers(ids), 1500);
+            if (res != null && res.stickers != null) {
+                for (TdApi.Sticker st : res.stickers) {
+                    if (st == null || st.sticker == null) continue;
+                    int fid = (st.thumbnail != null && st.thumbnail.file != null) ? st.thumbnail.file.id : st.sticker.id;
+                    String u = "/sticker?file_id=td_" + fid + "&u=ce_" + st.id;
+                    if (st.fullType instanceof TdApi.StickerFullTypeCustomEmoji) {
+                        long ceId = ((TdApi.StickerFullTypeCustomEmoji) st.fullType).customEmojiId;
+                        customEmojiUrls.put(ceId, u);
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private String formattedTextToHtml(TdApi.FormattedText ft) {
+        preloadCustomEmojis(ft);
         String s = ft.text;
         int n = s.length();
         StringBuilder[] open = new StringBuilder[n + 1];
@@ -1216,6 +1452,13 @@ public class TdLibEngine implements Client.ResultHandler {
                 long uid = ((TdApi.TextEntityTypeMentionName) e.type).userId;
                 tagOpen = "<a href=\"metrogram://user?id=" + uid + "\">";
                 tagClose = "</a>";
+            } else if (e.type instanceof TdApi.TextEntityTypeCustomEmoji) {
+                long ceId = ((TdApi.TextEntityTypeCustomEmoji) e.type).customEmojiId;
+                String ceUrl = customEmojiUrls.get(ceId);
+                if (ceUrl != null && !ceUrl.isEmpty()) {
+                    tagOpen = "<img src=\"" + android.text.TextUtils.htmlEncode(ceUrl) + "\"/>";
+                    tagClose = "";
+                }
             }
             if (tagOpen != null) {
                 if (open[e.offset] == null) open[e.offset] = new StringBuilder();
@@ -1254,18 +1497,18 @@ public class TdLibEngine implements Client.ResultHandler {
             TdApi.MessageDocument md = (TdApi.MessageDocument) c;
             String fn = md.document != null ? md.document.fileName : "Файл";
             String cap = md.caption != null ? md.caption.text : "";
-            return cap.isEmpty() ? ("📎 " + fn) : ("📎 " + fn + "\n" + cap);
+            return cap.isEmpty() ? ("Файл: " + fn) : ("Файл: " + fn + "\n" + cap);
         }
         if (c instanceof TdApi.MessageAudio) return ((TdApi.MessageAudio) c).audio.title;
         if (c instanceof TdApi.MessageVoiceNote) return "Голосовое сообщение";
         if (c instanceof TdApi.MessageVideoNote) return "";
         if (c instanceof TdApi.MessageSticker) return "";
         if (c instanceof TdApi.MessageAnimatedEmoji) return ((TdApi.MessageAnimatedEmoji) c).emoji;
-        if (c instanceof TdApi.MessagePoll) return "📊 " + ((TdApi.MessagePoll) c).poll.question.text;
-        if (c instanceof TdApi.MessagePinMessage) return "📌 Закреплено сообщение";
-        if (c instanceof TdApi.MessageCall) return "📞 Звонок";
-        if (c instanceof TdApi.MessageChatAddMembers) return "👤 Участник добавлен";
-        if (c instanceof TdApi.MessageChatDeleteMember) return "👤 Участник вышел";
+        if (c instanceof TdApi.MessagePoll) return "Опрос: " + ((TdApi.MessagePoll) c).poll.question.text;
+        if (c instanceof TdApi.MessagePinMessage) return "Закреплено сообщение";
+        if (c instanceof TdApi.MessageCall) return "Звонок";
+        if (c instanceof TdApi.MessageChatAddMembers) return "Участник добавлен";
+        if (c instanceof TdApi.MessageChatDeleteMember) return "Участник вышел";
         return "[Сообщение]";
     }
 
@@ -1294,7 +1537,7 @@ public class TdLibEngine implements Client.ResultHandler {
         int h = opts.outHeight;
         String lower = src.getName().toLowerCase(Locale.US);
         boolean isJpg = lower.endsWith(".jpg") || lower.endsWith(".jpeg");
-        if (isJpg && w > 0 && h > 0 && Math.max(w, h) <= 2560) {
+        if (isJpg && w > 0 && h > 0 && Math.max(w, h) <= 1600) {
             outDims[0] = w;
             outDims[1] = h;
             return stageForTdLib(src);
@@ -1302,15 +1545,32 @@ public class TdLibEngine implements Client.ResultHandler {
         if (w > 0 && h > 0) {
             int sample = 1;
             int maxDim = Math.max(w, h);
-            while (maxDim / sample > 2560) sample *= 2;
+            while (maxDim / sample > 1600) sample *= 2;
             android.graphics.BitmapFactory.Options decOpts = new android.graphics.BitmapFactory.Options();
             decOpts.inSampleSize = sample;
-            android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeFile(src.getAbsolutePath(), decOpts);
+            decOpts.inPreferredConfig = android.graphics.Bitmap.Config.RGB_565;
+            android.graphics.Bitmap bmp = null;
+            try { bmp = android.graphics.BitmapFactory.decodeFile(src.getAbsolutePath(), decOpts); } catch (Throwable ignored) {}
             if (bmp != null) {
+                int rotDeg = 0;
+                try {
+                    android.media.ExifInterface exif = new android.media.ExifInterface(src.getAbsolutePath());
+                    int ori = exif.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_NORMAL);
+                    if (ori == android.media.ExifInterface.ORIENTATION_ROTATE_90) rotDeg = 90;
+                    else if (ori == android.media.ExifInterface.ORIENTATION_ROTATE_180) rotDeg = 180;
+                    else if (ori == android.media.ExifInterface.ORIENTATION_ROTATE_270) rotDeg = 270;
+                } catch (Exception ignored) {}
+                if (rotDeg != 0) {
+                    android.graphics.Matrix mx = new android.graphics.Matrix();
+                    mx.postRotate(rotDeg);
+                    android.graphics.Bitmap rotB = android.graphics.Bitmap.createBitmap(bmp, 0, 0, bmp.getWidth(), bmp.getHeight(), mx, true);
+                    if (rotB != bmp) bmp.recycle();
+                    bmp = rotB;
+                }
                 int bw = bmp.getWidth();
                 int bh = bmp.getHeight();
-                if (Math.max(bw, bh) > 2560) {
-                    float sc = 2560f / Math.max(bw, bh);
+                if (Math.max(bw, bh) > 1600) {
+                    float sc = 1600f / Math.max(bw, bh);
                     android.graphics.Bitmap scaled = android.graphics.Bitmap.createScaledBitmap(bmp, Math.round(bw * sc), Math.round(bh * sc), true);
                     if (scaled != bmp) bmp.recycle();
                     bmp = scaled;
@@ -1330,15 +1590,15 @@ public class TdLibEngine implements Client.ResultHandler {
         return stageForTdLib(src);
     }
 
-    private void sendAlbumBatch(long chatId, long threadId, List<TdApi.InputMessageContent> batch) {
+    private void sendAlbumBatch(long chatId, long threadId, List<TdApi.InputMessageContent> batch, TdApi.InputMessageReplyTo replyTo) {
         if (batch.isEmpty()) return;
         final TdApi.InputMessageContent[] arr = batch.toArray(new TdApi.InputMessageContent[0]);
         try {
-            callSync(new TdApi.SendMessageAlbum(chatId, makeTopic(threadId), null, null, arr), 15000);
+            callSync(new TdApi.SendMessageAlbum(chatId, makeTopic(threadId), replyTo, null, arr), 15000);
         } catch (Exception ex) {
             for (TdApi.InputMessageContent item : arr) {
                 try {
-                    callSync(new TdApi.SendMessage(chatId, makeTopic(threadId), null, null, null, item), 10000);
+                    callSync(new TdApi.SendMessage(chatId, makeTopic(threadId), replyTo, null, null, item), 10000);
                 } catch (Exception ignored) {}
             }
         }
@@ -1364,8 +1624,13 @@ public class TdLibEngine implements Client.ResultHandler {
     }
 
     public void sendAlbum(long chatId, long threadId, List<File> filesList, List<Boolean> isVideos, String caption, int ttl) throws Exception {
+        sendAlbum(chatId, threadId, filesList, isVideos, caption, ttl, 0L);
+    }
+
+    public void sendAlbum(long chatId, long threadId, List<File> filesList, List<Boolean> isVideos, String caption, int ttl, long replyToMsgId) throws Exception {
         if (filesList == null || filesList.isEmpty()) return;
         TdApi.MessageSelfDestructType sd = makeSelfDestruct(ttl);
+        TdApi.InputMessageReplyTo replyTo = replyToMsgId > 0 ? new TdApi.InputMessageReplyToMessage(replyToMsgId, null, 0) : null;
         if (filesList.size() == 1 || sd != null) {
             for (int i = 0; i < filesList.size(); i++) {
                 boolean v = isVideos.get(i);
@@ -1379,7 +1644,7 @@ public class TdLibEngine implements Client.ResultHandler {
                     File f = stagePhotoForTdLib(filesList.get(i), dims);
                     content = new TdApi.InputMessagePhoto(new TdApi.InputFileLocal(f.getAbsolutePath()), null, null, dims[0], dims[1], cap, false, sd, false);
                 }
-                callSync(new TdApi.SendMessage(chatId, makeTopic(threadId), null, null, null, content), 10000);
+                callSync(new TdApi.SendMessage(chatId, makeTopic(threadId), i == 0 ? replyTo : null, null, null, content), 10000);
             }
             return;
         }
@@ -1396,12 +1661,13 @@ public class TdLibEngine implements Client.ResultHandler {
                 contents.add(new TdApi.InputMessagePhoto(new TdApi.InputFileLocal(f.getAbsolutePath()), null, null, dims[0], dims[1], cap, false, null, false));
             }
             if (contents.size() == 10) {
-                sendAlbumBatch(chatId, threadId, contents);
+                sendAlbumBatch(chatId, threadId, contents, replyTo);
+                replyTo = null;
                 contents.clear();
             }
         }
         if (!contents.isEmpty()) {
-            sendAlbumBatch(chatId, threadId, contents);
+            sendAlbumBatch(chatId, threadId, contents, replyTo);
         }
     }
 
@@ -1414,6 +1680,10 @@ public class TdLibEngine implements Client.ResultHandler {
     }
 
     public void sendMedia(long chatId, long threadId, File file, String kind, int durationSec) throws Exception {
+        sendMedia(chatId, threadId, file, kind, durationSec, 0L);
+    }
+
+    public void sendMedia(long chatId, long threadId, File file, String kind, int durationSec, long replyToMsgId) throws Exception {
         TdApi.InputFileLocal inf = new TdApi.InputFileLocal(file.getAbsolutePath());
         TdApi.InputMessageContent content;
         if ("video".equals(kind)) {
@@ -1435,7 +1705,8 @@ public class TdLibEngine implements Client.ResultHandler {
         } else {
             content = new TdApi.InputMessagePhoto(inf, null, null, 0, 0, null, false, null, false);
         }
-        callSync(new TdApi.SendMessage(chatId, null, null, null, null, content), 10000);
+        TdApi.InputMessageReplyTo replyTo = replyToMsgId > 0 ? new TdApi.InputMessageReplyToMessage(replyToMsgId, null, 0) : null;
+        callSync(new TdApi.SendMessage(chatId, makeTopic(threadId), replyTo, null, null, content), 10000);
     }
 
     private final Map<String, Long> inlineBotIds = new ConcurrentHashMap<>();
@@ -1502,6 +1773,63 @@ public class TdLibEngine implements Client.ResultHandler {
             }
         } catch (Throwable ignored) {}
         return 0;
+    }
+
+    public JSONArray getRecentInlineBots() {
+        JSONArray arr = new JSONArray();
+        try {
+            TdApi.Chats res = (TdApi.Chats) callSync(new TdApi.GetTopChats(new TdApi.TopChatCategoryInlineBots(), 20), 4000);
+            if (res != null && res.chatIds != null) {
+                for (long cid : res.chatIds) {
+                    TdApi.Chat c = chats.get(cid);
+                    if (c == null) try { c = (TdApi.Chat) callSync(new TdApi.GetChat(cid), 1000); } catch (Exception ignored) {}
+                    if (c != null && c.type instanceof TdApi.ChatTypePrivate) {
+                        long uid = ((TdApi.ChatTypePrivate) c.type).userId;
+                        TdApi.User u = users.get(uid);
+                        if (u == null) try { u = (TdApi.User) callSync(new TdApi.GetUser(uid), 1000); } catch (Exception ignored) {}
+                        if (u != null && u.usernames != null && u.usernames.activeUsernames != null && u.usernames.activeUsernames.length > 0) {
+                            JSONObject o = new JSONObject();
+                            o.put("cid", String.valueOf(c.id));
+                            o.put("title", c.title != null ? c.title : u.firstName);
+                            o.put("username", u.usernames.activeUsernames[0]);
+                            arr.put(o);
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return arr;
+    }
+
+    public JSONObject createGroupOrChannel(String title, String desc, boolean isChannel, String membersCsv) {
+        JSONObject out = new JSONObject();
+        try {
+            TdApi.Chat c = (TdApi.Chat) callSync(
+                new TdApi.CreateNewSupergroupChat(title != null ? title : "Новый чат", false, isChannel, desc != null ? desc : "", null, 0, false), 10000);
+            if (c != null) {
+                chats.put(c.id, c);
+                if (membersCsv != null && !membersCsv.trim().isEmpty()) {
+                    List<Long> uids = new ArrayList<>();
+                    for (String p : membersCsv.split(",")) {
+                        try {
+                            long uid = Long.parseLong(p.trim());
+                            if (uid > 0) uids.add(uid);
+                        } catch (Exception ignored) {}
+                    }
+                    if (!uids.isEmpty()) {
+                        long[] arr = new long[uids.size()];
+                        for (int i = 0; i < uids.size(); i++) arr[i] = uids.get(i);
+                        try { callSync(new TdApi.AddChatMembers(c.id, arr), 4000); } catch (Exception ignored) {}
+                    }
+                }
+                out.put("cid", String.valueOf(c.id));
+                out.put("title", c.title);
+                out.put("type", isChannel ? "channel" : "supergroup");
+            }
+        } catch (Exception ex) {
+            try { out.put("error", ex.getMessage()); } catch (Exception ignored) {}
+        }
+        return out;
     }
 
     public JSONObject getInlineBotResults(long chatId, String botUsername, String query) {
@@ -1724,12 +2052,20 @@ public class TdLibEngine implements Client.ResultHandler {
         try { callSync(new TdApi.SetBio(bio != null ? bio : ""), 6000); } catch (Exception ignored) {}
     }
 
-    public void forwardMessages(long fromChatId, long msgId, String toIdsCsv, String comment) {
-        if (toIdsCsv == null || toIdsCsv.isEmpty()) return;
+    public void forwardMessages(long fromChatId, String msgIdsCsv, String toIdsCsv, String comment) {
+        if (toIdsCsv == null || toIdsCsv.isEmpty() || msgIdsCsv == null || msgIdsCsv.isEmpty()) return;
+        List<Long> idList = new ArrayList<>();
+        for (String p : msgIdsCsv.split(",")) {
+            try { long id = Long.parseLong(p.trim()); if (id > 0) idList.add(id); } catch (Exception ignored) {}
+        }
+        if (idList.isEmpty()) return;
+        Collections.sort(idList);
+        long[] msgArr = new long[idList.size()];
+        for (int i = 0; i < idList.size(); i++) msgArr[i] = idList.get(i);
         for (String part : toIdsCsv.split(",")) {
             try {
                 long toId = Long.parseLong(part.trim());
-                callSync(new TdApi.ForwardMessages(toId, null, fromChatId, new long[]{msgId}, null, false, false), 8000);
+                callSync(new TdApi.ForwardMessages(toId, null, fromChatId, msgArr, null, false, false), 8000);
                 if (comment != null && !comment.trim().isEmpty()) {
                     sendText(toId, comment.trim(), 0);
                 }
@@ -1995,11 +2331,168 @@ public class TdLibEngine implements Client.ResultHandler {
                                     items.put(it);
                                 }
                             }
+                        } else if ("files".equals(tab)) {
+                            if (m.content instanceof TdApi.MessageDocument) {
+                                TdApi.MessageDocument md = (TdApi.MessageDocument) m.content;
+                                if (md.document != null && md.document.document != null) {
+                                    TdApi.File df = files.get(md.document.document.id);
+                                    if (df == null) df = md.document.document;
+                                    it.put("file_url", "/file?file_id=td_" + df.id);
+                                    it.put("file_name", md.document.fileName != null ? md.document.fileName : "Файл");
+                                    it.put("file_size", df.size > 0 ? df.size : df.expectedSize);
+                                    it.put("title", md.document.fileName != null ? md.document.fileName : "Файл");
+                                    items.put(it);
+                                }
+                            }
+                        } else if ("links".equals(tab)) {
+                            String txt = extractContentText(m.content);
+                            String foundUrl = "";
+                            TdApi.FormattedText ft = null;
+                            if (m.content instanceof TdApi.MessageText) ft = ((TdApi.MessageText) m.content).text;
+                            else if (m.content instanceof TdApi.MessagePhoto) ft = ((TdApi.MessagePhoto) m.content).caption;
+                            else if (m.content instanceof TdApi.MessageVideo) ft = ((TdApi.MessageVideo) m.content).caption;
+                            else if (m.content instanceof TdApi.MessageDocument) ft = ((TdApi.MessageDocument) m.content).caption;
+                            if (ft != null && ft.entities != null && ft.text != null) {
+                                for (TdApi.TextEntity e : ft.entities) {
+                                    if (e.type instanceof TdApi.TextEntityTypeTextUrl) {
+                                        foundUrl = ((TdApi.TextEntityTypeTextUrl) e.type).url;
+                                        break;
+                                    } else if (e.type instanceof TdApi.TextEntityTypeUrl && e.offset >= 0 && e.offset + e.length <= ft.text.length()) {
+                                        foundUrl = ft.text.substring(e.offset, e.offset + e.length);
+                                        break;
+                                    }
+                                }
+                            }
+                            if (foundUrl.isEmpty() && txt != null) {
+                                java.util.regex.Matcher um = java.util.regex.Pattern.compile("(https?://\\S+|t\\.me/\\S+|www\\.\\S+)").matcher(txt);
+                                if (um.find()) foundUrl = um.group(1);
+                            }
+                            it.put("title", txt != null && !txt.isEmpty() ? txt : foundUrl);
+                            if (!foundUrl.isEmpty()) it.put("url", foundUrl);
+                            items.put(it);
                         } else {
                             it.put("title", extractContentText(m.content));
                             items.put(it);
                         }
                     }
+                }
+            } else if ("gifts".equals(tab)) {
+                TdApi.MessageSender targetSender = null;
+                if (chatId == 0) {
+                    if (myUserId == 0) getMyProfile();
+                    if (myUserId > 0) targetSender = new TdApi.MessageSenderUser(myUserId);
+                } else if (chatId > 0) {
+                    targetSender = new TdApi.MessageSenderUser(chatId);
+                } else {
+                    TdApi.Chat ch = chats.get(chatId);
+                    if (ch != null && ch.type instanceof TdApi.ChatTypePrivate) {
+                        targetSender = new TdApi.MessageSenderUser(((TdApi.ChatTypePrivate) ch.type).userId);
+                    } else {
+                        targetSender = new TdApi.MessageSenderChat(chatId);
+                    }
+                }
+                if (targetSender != null) {
+                    try {
+                        TdApi.Function grgFn = null;
+                        try {
+                            Class<?> grgCls = Class.forName("org.drinkless.tdlib.TdApi$GetReceivedGifts");
+                            for (java.lang.reflect.Constructor<?> ctor : grgCls.getConstructors()) {
+                                Class<?>[] pts = ctor.getParameterTypes();
+                                if (pts.length == 0) continue;
+                                Object[] args = new Object[pts.length];
+                                int lastIntIdx = -1;
+                                for (int k = 0; k < pts.length; k++) if (pts[k] == int.class) lastIntIdx = k;
+                                boolean ok = true;
+                                for (int k = 0; k < pts.length; k++) {
+                                    if (pts[k].isAssignableFrom(targetSender.getClass())) args[k] = targetSender;
+                                    else if (pts[k] == String.class) args[k] = "";
+                                    else if (pts[k] == boolean.class) args[k] = false;
+                                    else if (pts[k] == int.class) args[k] = (k == lastIntIdx ? 40 : 0);
+                                    else if (pts[k] == long.class) args[k] = 0L;
+                                    else { ok = false; break; }
+                                }
+                                if (ok) { grgFn = (TdApi.Function) ctor.newInstance(args); break; }
+                            }
+                        } catch (Throwable ignored) {}
+                        TdApi.Object gRes = grgFn != null ? callSync(grgFn, 6000) : null;
+                        if (gRes != null) {
+                            java.lang.reflect.Field gf = gRes.getClass().getField("gifts");
+                            Object[] giftsArr = (Object[]) gf.get(gRes);
+                            if (giftsArr != null) {
+                                SimpleDateFormat gsdf = new SimpleDateFormat("dd.MM.yyyy", Locale.US);
+                                for (Object rg : giftsArr) {
+                                    if (rg == null) continue;
+                                    JSONObject it = new JSONObject();
+                                    String gTitle = "Подарок";
+                                    String gThumb = "";
+                                    long stars = 0;
+                                    try {
+                                        Object sentGift = rg.getClass().getField("gift").get(rg);
+                                        Object innerGift = sentGift;
+                                        if (sentGift != null) {
+                                            try {
+                                                Object g2 = sentGift.getClass().getField("gift").get(sentGift);
+                                                if (g2 != null) innerGift = g2;
+                                            } catch (Throwable ignored) {}
+                                        }
+                                        if (innerGift != null) {
+                                            try {
+                                                Object starCnt = innerGift.getClass().getField("starCount").get(innerGift);
+                                                if (starCnt instanceof Number) stars = ((Number) starCnt).longValue();
+                                            } catch (Throwable ignored) {}
+                                            try {
+                                                Object upTitle = innerGift.getClass().getField("title").get(innerGift);
+                                                if (upTitle instanceof String && !((String) upTitle).isEmpty()) {
+                                                    gTitle = String.valueOf(upTitle);
+                                                    try {
+                                                        Object num = innerGift.getClass().getField("number").get(innerGift);
+                                                        if (num instanceof Number && ((Number) num).longValue() > 0) gTitle += " #" + ((Number) num).longValue();
+                                                    } catch (Throwable ignored) {}
+                                                }
+                                            } catch (Throwable ignored) {}
+                                            try {
+                                                Object stObj = innerGift.getClass().getField("sticker").get(innerGift);
+                                                if (stObj instanceof TdApi.Sticker) {
+                                                    TdApi.Sticker st = (TdApi.Sticker) stObj;
+                                                    int fid = (st.thumbnail != null && st.thumbnail.file != null) ? st.thumbnail.file.id : (st.sticker != null ? st.sticker.id : 0);
+                                                    if (fid > 0) gThumb = "/sticker?file_id=td_" + fid;
+                                                }
+                                            } catch (Throwable ignored) {}
+                                            if (gThumb.isEmpty()) {
+                                                try {
+                                                    Object mdl = innerGift.getClass().getField("model").get(innerGift);
+                                                    if (mdl != null) {
+                                                        Object stObj = mdl.getClass().getField("sticker").get(mdl);
+                                                        if (stObj instanceof TdApi.Sticker) {
+                                                            TdApi.Sticker st = (TdApi.Sticker) stObj;
+                                                            int fid = (st.thumbnail != null && st.thumbnail.file != null) ? st.thumbnail.file.id : (st.sticker != null ? st.sticker.id : 0);
+                                                            if (fid > 0) gThumb = "/sticker?file_id=td_" + fid;
+                                                        }
+                                                    }
+                                                } catch (Throwable ignored) {}
+                                            }
+                                        }
+                                        if (stars > 0) it.put("stars", stars);
+                                        try {
+                                            Object dtObj = rg.getClass().getField("date").get(rg);
+                                            if (dtObj instanceof Number && ((Number) dtObj).longValue() > 0) {
+                                                it.put("date", gsdf.format(new Date(((Number) dtObj).longValue() * 1000L)));
+                                            }
+                                        } catch (Throwable ignored) {}
+                                        try {
+                                            Object txtObj = rg.getClass().getField("text").get(rg);
+                                            if (txtObj instanceof TdApi.FormattedText && ((TdApi.FormattedText) txtObj).text != null && !((TdApi.FormattedText) txtObj).text.isEmpty()) {
+                                                gTitle += "\n" + ((TdApi.FormattedText) txtObj).text;
+                                            }
+                                        } catch (Throwable ignored) {}
+                                    } catch (Throwable ignored) {}
+                                    it.put("title", gTitle + (stars > 0 ? (" • ⭐ " + stars) : ""));
+                                    if (!gThumb.isEmpty()) it.put("thumb", gThumb);
+                                    items.put(it);
+                                }
+                            }
+                        }
+                    } catch (Throwable ignored) {}
                 }
             }
             out.put("items", items);
@@ -2009,19 +2502,245 @@ public class TdLibEngine implements Client.ResultHandler {
 
     public JSONArray getStickers() {
         JSONArray arr = new JSONArray();
+        Set<Long> seenSets = new HashSet<>();
         try {
-            TdApi.StickerSets sets = (TdApi.StickerSets) callSync(new TdApi.GetInstalledStickerSets(new TdApi.StickerTypeRegular()), 8000);
-            if (sets != null && sets.sets != null) {
-                for (TdApi.StickerSetInfo info : sets.sets) {
-                    JSONObject po = new JSONObject();
-                    po.put("id", String.valueOf(info.id));
-                    po.put("title", info.title);
-                    po.put("stickers", new JSONArray());
-                    arr.put(po);
-                }
+            TdApi.StickerType[] types = new TdApi.StickerType[]{new TdApi.StickerTypeRegular(), new TdApi.StickerTypeCustomEmoji()};
+            for (TdApi.StickerType tp : types) {
+                try {
+                    TdApi.StickerSets sets = (TdApi.StickerSets) callSync(new TdApi.GetInstalledStickerSets(tp), 6000);
+                    if (sets != null && sets.sets != null) {
+                        for (TdApi.StickerSetInfo info : sets.sets) {
+                            if (!seenSets.add(info.id)) continue;
+                            JSONObject po = new JSONObject();
+                            po.put("id", String.valueOf(info.id));
+                            po.put("title", info.title);
+                            po.put("stickers", new JSONArray());
+                            arr.put(po);
+                        }
+                    }
+                } catch (Exception ignored) {}
+            }
+            if (arr.length() < 4) {
+                try {
+                    TdApi.TrendingStickerSets tr = (TdApi.TrendingStickerSets) callSync(new TdApi.GetTrendingStickerSets(new TdApi.StickerTypeRegular(), 0, 15), 5000);
+                    if (tr != null && tr.sets != null) {
+                        for (TdApi.StickerSetInfo info : tr.sets) {
+                            if (!seenSets.add(info.id)) continue;
+                            JSONObject po = new JSONObject();
+                            po.put("id", String.valueOf(info.id));
+                            po.put("title", info.title);
+                            po.put("stickers", new JSONArray());
+                            arr.put(po);
+                        }
+                    }
+                } catch (Exception ignored) {}
             }
         } catch (Exception ignored) {}
         return arr;
+    }
+
+    private static String normEmoji(String e) {
+        return e == null ? "" : e.replace("\uFE0F", "").trim();
+    }
+
+    private static int classifyEmojiCategory(String emoji) {
+        if (emoji == null || emoji.isEmpty()) return 5;
+        int cp = emoji.codePointAt(0);
+        if ((cp >= 0x1F600 && cp <= 0x1F64F) || (cp >= 0x1F910 && cp <= 0x1F92F) || (cp >= 0x1F970 && cp <= 0x1F97A) || cp == 0x263A || cp == 0x2639) return 0; // Смайлы
+        if ((cp >= 0x1F440 && cp <= 0x1F4AA) || (cp >= 0x1F590 && cp <= 0x1F596) || (cp >= 0x1F645 && cp <= 0x1F64F) || (cp >= 0x1F90C && cp <= 0x1F91F) || cp == 0x270A || cp == 0x270B || cp == 0x270C || cp == 0x270D) return 1; // Жесты и люди
+        if ((cp >= 0x2764 && cp <= 0x2764) || (cp >= 0x1F493 && cp <= 0x1F49F) || (cp >= 0x1F5A4 && cp <= 0x1F5A4) || cp == 0x2705 || cp == 0x274C || cp == 0x2757 || cp == 0x2753 || cp == 0x1F525 || cp == 0x2B50 || cp == 0x2728 || cp == 0x1F4AF) return 2; // Сердца и символы
+        if ((cp >= 0x1F400 && cp <= 0x1F43F) || (cp >= 0x1F980 && cp <= 0x1F9AE) || (cp >= 0x1F330 && cp <= 0x1F344)) return 3; // Животные и природа
+        if ((cp >= 0x1F345 && cp <= 0x1F37F) || (cp >= 0x1F950 && cp <= 0x1F96F) || (cp >= 0x1F9C0 && cp <= 0x1F9CB)) return 4; // Еда и напитки
+        return 5; // Предметы и остальное
+    }
+
+    private JSONObject buildEmojiItemJson(TdApi.Sticker st) throws Exception {
+        boolean isTgs = false;
+        TdApi.File sf = null;
+        if (st.thumbnail != null && st.thumbnail.file != null) {
+            if (st.thumbnail.format instanceof TdApi.ThumbnailFormatTgs) {
+                isTgs = true;
+                sf = st.sticker;
+            } else if (!(st.thumbnail.format instanceof TdApi.ThumbnailFormatWebm)) {
+                sf = st.thumbnail.file;
+            }
+        }
+        if (sf == null) {
+            sf = st.sticker;
+            if (st.format instanceof TdApi.StickerFormatTgs) isTgs = true;
+        }
+        String sThumb = "td_" + sf.id;
+        String sUniq = (sf.remote != null && sf.remote.uniqueId != null && !sf.remote.uniqueId.isEmpty())
+            ? sf.remote.uniqueId : String.valueOf(sf.id);
+        long ceId = (st.fullType instanceof TdApi.StickerFullTypeCustomEmoji)
+            ? ((TdApi.StickerFullTypeCustomEmoji) st.fullType).customEmojiId : 0L;
+        String url = "/sticker_pack_thumb?id=" + sThumb + "&u=" + sUniq;
+        if (st.emoji != null && !st.emoji.isEmpty()) {
+            String mapVal = isTgs ? ("tgs:" + url) : url;
+            tgEmojiThumbMap.put(normEmoji(st.emoji), mapVal);
+            tgEmojiThumbMap.put(st.emoji, mapVal);
+        }
+        JSONObject it = new JSONObject();
+        it.put("thumb", url);
+        it.put("tgs", isTgs);
+        it.put("emoji", st.emoji != null ? st.emoji : "");
+        it.put("custom_emoji_id", ceId);
+        return it;
+    }
+
+    public JSONObject getEmojiMap() {
+        if (tgEmojiThumbMap.isEmpty()) {
+            try { getEmojiPacks(); } catch (Exception ignored) {}
+        }
+        JSONObject out = new JSONObject();
+        try {
+            for (Map.Entry<String, String> e : tgEmojiThumbMap.entrySet()) {
+                out.put(e.getKey(), e.getValue());
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    public JSONObject getEmojiPacks() {
+        JSONObject out = new JSONObject();
+        JSONArray packs = new JSONArray();
+        Set<Long> seen = new HashSet<>();
+        try {
+            try {
+                TdApi.StickerSet animSet = (TdApi.StickerSet) callSync(new TdApi.SearchStickerSet("AnimatedEmojies", false), 5000);
+                if (animSet != null && animSet.stickers != null && animSet.stickers.length > 0) {
+                    seen.add(animSet.id);
+                    String[] catTitles = {"Смайлы", "Жесты", "Символы", "Природа", "Еда", "Разное"};
+                    JSONArray[] catItems = new JSONArray[6];
+                    String[] catThumbs = new String[6];
+                    for (int c = 0; c < 6; c++) { catItems[c] = new JSONArray(); catThumbs[c] = ""; }
+                    for (TdApi.Sticker st : animSet.stickers) {
+                        if (st == null || st.sticker == null) continue;
+                        JSONObject it = buildEmojiItemJson(st);
+                        int cat = classifyEmojiCategory(st.emoji);
+                        catItems[cat].put(it);
+                        if (catThumbs[cat].isEmpty() && !it.optBoolean("tgs", false)) {
+                            catThumbs[cat] = it.optString("thumb", "");
+                        }
+                    }
+                    for (int c = 0; c < 6; c++) {
+                        if (catItems[c].length() == 0) continue;
+                        JSONObject po = new JSONObject();
+                        po.put("id", "std_" + c);
+                        po.put("title", catTitles[c]);
+                        po.put("thumb", catThumbs[c].isEmpty() ? catItems[c].optJSONObject(0).optString("thumb", "") : catThumbs[c]);
+                        po.put("items", catItems[c]);
+                        packs.put(po);
+                    }
+                }
+            } catch (Exception ignored) {}
+
+            try {
+                TdApi.StickerSets inst = (TdApi.StickerSets) callSync(new TdApi.GetInstalledStickerSets(new TdApi.StickerTypeCustomEmoji()), 5000);
+                if (inst != null && inst.sets != null) {
+                    for (TdApi.StickerSetInfo info : inst.sets) {
+                        if (info == null || !seen.add(info.id)) continue;
+                        packs.put(buildEmojiPackHeader(info));
+                    }
+                }
+            } catch (Exception ignored) {}
+
+            try {
+                TdApi.TrendingStickerSets tr = (TdApi.TrendingStickerSets) callSync(new TdApi.GetTrendingStickerSets(new TdApi.StickerTypeCustomEmoji(), 0, 20), 5000);
+                if (tr != null && tr.sets != null) {
+                    for (TdApi.StickerSetInfo info : tr.sets) {
+                        if (info == null || !seen.add(info.id)) continue;
+                        packs.put(buildEmojiPackHeader(info));
+                    }
+                }
+            } catch (Exception ignored) {}
+
+            out.put("packs", packs);
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    public JSONObject getEmojiPackItems(long setId) {
+        JSONObject out = new JSONObject();
+        try {
+            TdApi.StickerSet full = (TdApi.StickerSet) callSync(new TdApi.GetStickerSet(setId), 6000);
+            if (full != null) {
+                return buildEmojiPackJson(full, true);
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    private JSONObject buildEmojiPackHeader(TdApi.StickerSetInfo info) throws Exception {
+        JSONObject po = new JSONObject();
+        po.put("id", String.valueOf(info.id));
+        po.put("title", info.title != null ? info.title : "Emoji");
+        TdApi.File tf = (info.thumbnail != null && info.thumbnail.file != null && !(info.thumbnail.format instanceof TdApi.ThumbnailFormatTgs)) ? info.thumbnail.file : null;
+        if (tf == null && info.covers != null && info.covers.length > 0 && info.covers[0] != null) {
+            tf = (info.covers[0].thumbnail != null && info.covers[0].thumbnail.file != null && !(info.covers[0].thumbnail.format instanceof TdApi.ThumbnailFormatTgs))
+                ? info.covers[0].thumbnail.file : info.covers[0].sticker;
+        }
+        String thumbId = tf != null ? ("td_" + tf.id) : "";
+        String uniq = (tf != null && tf.remote != null && tf.remote.uniqueId != null) ? tf.remote.uniqueId : thumbId;
+        po.put("thumb", thumbId.isEmpty() ? "" : ("/sticker_pack_thumb?id=" + thumbId + "&u=" + uniq));
+        po.put("items", new JSONArray());
+        return po;
+    }
+
+    private JSONObject buildEmojiPackJson(TdApi.StickerSet full, boolean includeItems) throws Exception {
+        JSONObject po = new JSONObject();
+        po.put("id", String.valueOf(full.id));
+        po.put("title", full.title != null ? full.title : "Emoji");
+        TdApi.File tf = (full.thumbnail != null && full.thumbnail.file != null && !(full.thumbnail.format instanceof TdApi.ThumbnailFormatTgs)) ? full.thumbnail.file : null;
+        if (tf == null && full.stickers != null && full.stickers.length > 0 && full.stickers[0] != null) {
+            tf = (full.stickers[0].thumbnail != null && full.stickers[0].thumbnail.file != null && !(full.stickers[0].thumbnail.format instanceof TdApi.ThumbnailFormatTgs))
+                ? full.stickers[0].thumbnail.file : full.stickers[0].sticker;
+        }
+        String thumbId = tf != null ? ("td_" + tf.id) : "";
+        String uniq = (tf != null && tf.remote != null && tf.remote.uniqueId != null) ? tf.remote.uniqueId : thumbId;
+        po.put("thumb", thumbId.isEmpty() ? "" : ("/sticker_pack_thumb?id=" + thumbId + "&u=" + uniq));
+        JSONArray items = new JSONArray();
+        if (includeItems && full.stickers != null) {
+            for (TdApi.Sticker st : full.stickers) {
+                if (st == null || st.sticker == null) continue;
+                items.put(buildEmojiItemJson(st));
+            }
+        }
+        po.put("items", items);
+        return po;
+    }
+
+    public JSONObject getStickerSetInfo(long setId) {
+        JSONObject out = new JSONObject();
+        try {
+            TdApi.StickerSet set = (TdApi.StickerSet) callSync(new TdApi.GetStickerSet(setId), 8000);
+            if (set != null) {
+                out.put("id", String.valueOf(set.id));
+                out.put("title", set.title != null ? set.title : "Стикерпак");
+                out.put("is_installed", set.isInstalled);
+                JSONArray stIds = new JSONArray();
+                if (set.stickers != null) {
+                    for (TdApi.Sticker st : set.stickers) {
+                        if (st.sticker != null) {
+                            int thumbId = (st.thumbnail != null && st.thumbnail.file != null) ? st.thumbnail.file.id : st.sticker.id;
+                            String docId = "td_" + st.sticker.id;
+                            String u = (st.sticker.remote != null && st.sticker.remote.uniqueId != null && !st.sticker.remote.uniqueId.isEmpty())
+                                ? st.sticker.remote.uniqueId : String.valueOf(st.sticker.id);
+                            stickerInputs.put(docId, new TdApi.InputFileId(st.sticker.id));
+                            stIds.put("td_" + thumbId + "|" + docId + "|" + u);
+                        }
+                    }
+                }
+                out.put("stickers", stIds);
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    public void toggleStickerSet(long setId, boolean install) {
+        try {
+            callSync(new TdApi.ChangeStickerSet(setId, install, false), 6000);
+        } catch (Exception ignored) {}
     }
 
     public JSONArray getStickerPack(long setId) {

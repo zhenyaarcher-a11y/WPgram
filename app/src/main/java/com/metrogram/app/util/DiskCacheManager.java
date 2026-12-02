@@ -20,7 +20,7 @@ public class DiskCacheManager {
         cacheDir = new File(ctx.getFilesDir(), "metro_media_cache");
         if (!cacheDir.exists()) cacheDir.mkdirs();
         int maxKb = (int) (Runtime.getRuntime().maxMemory() / 1024) / 6;
-        memCache = new LruCache<String, Bitmap>(Math.max(4096, maxKb)) {
+        memCache = new LruCache<String, Bitmap>(Math.min(24576, Math.max(4096, maxKb))) {
             @Override
             protected int sizeOf(String key, Bitmap value) {
                 return value.getByteCount() / 1024;
@@ -49,6 +49,24 @@ public class DiskCacheManager {
         return key == null ? null : memCache.get(key);
     }
 
+    public static Bitmap decodeSampled(byte[] data, int maxDim) {
+        if (data == null || data.length == 0) return null;
+        try {
+            BitmapFactory.Options bo = new BitmapFactory.Options();
+            bo.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(data, 0, data.length, bo);
+            int max = Math.max(bo.outWidth, bo.outHeight);
+            int sample = 1;
+            while (max / sample > maxDim) sample *= 2;
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inSampleSize = sample;
+            o.inPreferredConfig = Bitmap.Config.RGB_565;
+            return BitmapFactory.decodeByteArray(data, 0, data.length, o);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
     public Bitmap getDisk(String key) {
         if (key == null) return null;
         Bitmap m = memCache.get(key);
@@ -57,7 +75,15 @@ public class DiskCacheManager {
         if (!f.exists()) return null;
         try {
             f.setLastModified(System.currentTimeMillis());
+            BitmapFactory.Options bo = new BitmapFactory.Options();
+            bo.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(f.getAbsolutePath(), bo);
+            int max = Math.max(bo.outWidth, bo.outHeight);
+            int sample = 1;
+            int lim = (key.startsWith("/sticker_pack_thumb") || key.startsWith("/avatar")) ? 144 : 768;
+            while (max / sample > lim) sample *= 2;
             BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inSampleSize = sample;
             o.inPreferredConfig = Bitmap.Config.RGB_565;
             Bitmap bmp = BitmapFactory.decodeFile(f.getAbsolutePath(), o);
             if (bmp != null) memCache.put(key, bmp);
@@ -67,16 +93,22 @@ public class DiskCacheManager {
         }
     }
 
+    public void putMem(String key, Bitmap bmp) {
+        if (key != null && bmp != null) memCache.put(key, bmp);
+    }
+
     public void put(String key, byte[] data) {
+        put(key, data, 768);
+    }
+
+    public void put(String key, byte[] data, int maxDim) {
         if (key == null || data == null || data.length == 0) return;
         File f = new File(cacheDir, hashKey(key));
         try (FileOutputStream fos = new FileOutputStream(f)) {
             fos.write(data);
         } catch (Exception ignored) {}
-        try {
-            Bitmap bmp = BitmapFactory.decodeByteArray(data, 0, data.length);
-            if (bmp != null) memCache.put(key, bmp);
-        } catch (Throwable ignored) {}
+        Bitmap bmp = decodeSampled(data, maxDim);
+        if (bmp != null) memCache.put(key, bmp);
         enforceLimitAsync();
     }
 
@@ -102,8 +134,12 @@ public class DiskCacheManager {
         }
     }
 
+    private final java.util.concurrent.ExecutorService cleanupExec = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private int putCounter = 0;
+
     private void enforceLimitAsync() {
-        new Thread(() -> {
+        if ((++putCounter % 25) != 0) return;
+        cleanupExec.execute(() -> {
             long total = getTotalBytes();
             if (total <= MAX_CACHE_BYTES) return;
             File[] files = cacheDir.listFiles();
@@ -119,6 +155,6 @@ public class DiskCacheManager {
                 long sz = f.length();
                 if (f.delete()) total -= sz;
             }
-        }).start();
+        });
     }
 }

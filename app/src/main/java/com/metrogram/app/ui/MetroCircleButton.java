@@ -11,7 +11,7 @@ import com.metrogram.app.util.ThemeManager;
 
 public class MetroCircleButton extends View {
     public enum IconType {
-        SEARCH, SELECT, EDIT, BACK, ATTACH, EMOJI, SEND, ADD, MORE, DOWN, MENTIONS, CHAT, TO_START, CLOSE, CLEAR, DELETE, MUTE, PLAY, PAUSE, PREV, NEXT, MENU, MIC, VIDEO_NOTE, CAMERA, FLIP_CAM
+        SEARCH, SELECT, EDIT, BACK, ATTACH, EMOJI, SEND, ADD, MORE, DOWN, MENTIONS, CHAT, TO_START, CLOSE, CLEAR, DELETE, MUTE, PLAY, PAUSE, PREV, NEXT, MENU, MIC, VIDEO_NOTE, CAMERA, FLIP_CAM, PIN, MARK_READ, COPY, FORWARD
     }
 
     private IconType icon;
@@ -340,6 +340,46 @@ public class MetroCircleButton extends View {
                 c.drawLine(cx + ar * 0.88f, cy - ar * 0.38f, cx + ar * 0.52f, cy - ar * 0.38f, strokePaint);
                 c.drawLine(cx - ar * 0.88f, cy + ar * 0.38f, cx - ar * 0.88f, cy + ar * 0.02f, strokePaint);
                 c.drawLine(cx - ar * 0.88f, cy + ar * 0.38f, cx - ar * 0.52f, cy + ar * 0.38f, strokePaint);
+                break;
+            }
+            case PIN: {
+                // Tilted pushpin icon
+                c.save();
+                c.rotate(45f, cx, cy);
+                c.drawLine(cx - d * 0.34f, cy - d * 0.55f, cx + d * 0.34f, cy - d * 0.55f, strokePaint);
+                c.drawLine(cx - d * 0.24f, cy - d * 0.55f, cx - d * 0.28f, cy - d * 0.05f, strokePaint);
+                c.drawLine(cx + d * 0.24f, cy - d * 0.55f, cx + d * 0.28f, cy - d * 0.05f, strokePaint);
+                c.drawLine(cx - d * 0.48f, cy - d * 0.05f, cx + d * 0.48f, cy - d * 0.05f, strokePaint);
+                c.drawLine(cx, cy - d * 0.05f, cx, cy + d * 0.65f, strokePaint);
+                c.restore();
+                break;
+            }
+            case MARK_READ: {
+                // Double checkmark
+                c.drawLine(cx - d * 0.68f, cy + d * 0.05f, cx - d * 0.34f, cy + d * 0.40f, strokePaint);
+                c.drawLine(cx - d * 0.34f, cy + d * 0.40f, cx + d * 0.22f, cy - d * 0.36f, strokePaint);
+                c.drawLine(cx - d * 0.04f, cy + d * 0.24f, cx + d * 0.12f, cy + d * 0.40f, strokePaint);
+                c.drawLine(cx + d * 0.12f, cy + d * 0.40f, cx + d * 0.68f, cy - d * 0.36f, strokePaint);
+                break;
+            }
+            case COPY: {
+                c.drawRect(cx - d * 0.48f, cy - d * 0.25f, cx + d * 0.22f, cy + d * 0.58f, strokePaint);
+                Path p2 = new Path();
+                p2.moveTo(cx - d * 0.18f, cy - d * 0.25f);
+                p2.lineTo(cx - d * 0.18f, cy - d * 0.55f);
+                p2.lineTo(cx + d * 0.50f, cy - d * 0.55f);
+                p2.lineTo(cx + d * 0.50f, cy + d * 0.28f);
+                p2.lineTo(cx + d * 0.22f, cy + d * 0.28f);
+                c.drawPath(p2, strokePaint);
+                break;
+            }
+            case FORWARD: {
+                Path p2 = new Path();
+                p2.moveTo(cx - d * 0.62f, cy + d * 0.48f);
+                p2.quadTo(cx - d * 0.55f, cy - d * 0.12f, cx + d * 0.55f, cy - d * 0.12f);
+                c.drawPath(p2, strokePaint);
+                c.drawLine(cx + d * 0.14f, cy - d * 0.50f, cx + d * 0.58f, cy - d * 0.12f, strokePaint);
+                c.drawLine(cx + d * 0.14f, cy + d * 0.26f, cx + d * 0.58f, cy - d * 0.12f, strokePaint);
                 break;
             }
         }

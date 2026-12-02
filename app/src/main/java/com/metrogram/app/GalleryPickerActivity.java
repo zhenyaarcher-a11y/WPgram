@@ -25,6 +25,7 @@ import android.widget.Toast;
 import android.widget.VideoView;
 import com.metrogram.app.net.ApiClient;
 import com.metrogram.app.ui.MetroCircleButton;
+import com.metrogram.app.ui.MetroGlyphView;
 import com.metrogram.app.ui.MetroPivotView;
 import com.metrogram.app.ui.Win10DotsLoaderView;
 import com.metrogram.app.util.ThemeManager;
@@ -48,17 +49,20 @@ public class GalleryPickerActivity extends Activity {
     private String chatId;
     private final List<MediaItem> allMedia = new ArrayList<>();
     private final List<MediaItem> selected = new ArrayList<>();
-    private final Map<String, Bitmap> thumbCache = new ConcurrentHashMap<>();
+    private final android.util.LruCache<String, Bitmap> thumbCache = new android.util.LruCache<String, Bitmap>(6144) {
+        @Override protected int sizeOf(String k, Bitmap v) { return Math.max(1, v.getByteCount() / 1024); }
+    };
     private final ExecutorService thumbPool = Executors.newFixedThreadPool(4);
 
     private RelativeLayout stepGridWrap, stepPreviewWrap;
     private GridView gridView;
     private GridAdapter gridAdapter;
-    private TextView selCountHdr, fabDoneBtn, previewCounterTv;
+    private TextView selCountHdr, previewCounterTv;
+    private android.widget.FrameLayout fabDoneBtn;
     private MetroPivotView previewPager;
     private EditText captionInput;
     private int selectedTtl = 0;
-    private TextView ttlBtn;
+    private TtlCircleButton ttlBtn;
     private Win10DotsLoaderView loader;
 
     @Override
@@ -151,12 +155,11 @@ public class GalleryPickerActivity extends Activity {
         wrap.addView(loader, ldp);
 
         // Кнопка-галочка справа снизу
-        fabDoneBtn = new TextView(this);
-        fabDoneBtn.setText("✓");
-        fabDoneBtn.setTextSize(24);
-        fabDoneBtn.setTextColor(0xFFFFFFFF);
-        fabDoneBtn.setGravity(Gravity.CENTER);
+        fabDoneBtn = new android.widget.FrameLayout(this);
         fabDoneBtn.setBackgroundColor(ThemeManager.getAccentColor(this));
+        MetroGlyphView fabChk = new MetroGlyphView(this, MetroGlyphView.Glyph.CHECK, 0xFFFFFFFF, 2.5f);
+        int fcSz = ThemeManager.dp(this, 26);
+        fabDoneBtn.addView(fabChk, new android.widget.FrameLayout.LayoutParams(fcSz, fcSz, Gravity.CENTER));
         fabDoneBtn.setVisibility(View.GONE);
         fabDoneBtn.setOnClickListener(v -> openPreviewStep());
         int fSz = ThemeManager.dp(this, 54);
@@ -219,34 +222,23 @@ public class GalleryPickerActivity extends Activity {
         ilp.rightMargin = ThemeManager.dp(this, 6);
         bottomBar.addView(captionInput, ilp);
 
-        ttlBtn = new TextView(this);
-        ttlBtn.setText("🔥");
-        ttlBtn.setTextSize(13);
-        ttlBtn.setTextColor(0xFFFFFFFF);
-        ttlBtn.setGravity(Gravity.CENTER);
-        ttlBtn.setBackgroundColor(0x33888888);
-        ttlBtn.setPadding(ThemeManager.dp(this, 8), ThemeManager.dp(this, 4), ThemeManager.dp(this, 8), ThemeManager.dp(this, 4));
+        ttlBtn = new TtlCircleButton(this);
         ttlBtn.setOnClickListener(v -> {
             if (selectedTtl == 0) selectedTtl = -1;
             else if (selectedTtl == -1) selectedTtl = 5;
             else if (selectedTtl == 5) selectedTtl = 10;
             else if (selectedTtl == 10) selectedTtl = 30;
             else selectedTtl = 0;
+            ttlBtn.setTtl(selectedTtl);
             if (selectedTtl == 0) {
-                ttlBtn.setText("🔥");
-                ttlBtn.setBackgroundColor(0x33888888);
                 Toast.makeText(this, "Обычное фото (без таймера)", Toast.LENGTH_SHORT).show();
             } else if (selectedTtl == -1) {
-                ttlBtn.setText("🔥1×");
-                ttlBtn.setBackgroundColor(ThemeManager.getAccentColor(this));
                 Toast.makeText(this, "Самоуничтожение: 1 просмотр", Toast.LENGTH_SHORT).show();
             } else {
-                ttlBtn.setText("🔥" + selectedTtl + "с");
-                ttlBtn.setBackgroundColor(ThemeManager.getAccentColor(this));
                 Toast.makeText(this, "Самоуничтожение: " + selectedTtl + " сек.", Toast.LENGTH_SHORT).show();
             }
         });
-        LinearLayout.LayoutParams tllp = new LinearLayout.LayoutParams(-2, ThemeManager.dp(this, 32));
+        LinearLayout.LayoutParams tllp = new LinearLayout.LayoutParams(ThemeManager.dp(this, 32), ThemeManager.dp(this, 32));
         tllp.rightMargin = ThemeManager.dp(this, 6);
         bottomBar.addView(ttlBtn, tllp);
 
@@ -295,10 +287,7 @@ public class GalleryPickerActivity extends Activity {
             } else {
                 ImageView iv = new ImageView(this);
                 iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                BitmapFactory.Options o = new BitmapFactory.Options();
-                o.inSampleSize = 2;
-                o.inPreferredConfig = Bitmap.Config.RGB_565;
-                iv.setImageBitmap(BitmapFactory.decodeFile(mi.path, o));
+                iv.setImageBitmap(decodeOrientedThumb(mi.path, 2));
                 previewPager.addView(iv);
             }
         }
@@ -339,6 +328,8 @@ public class GalleryPickerActivity extends Activity {
             if (tid != null && !tid.isEmpty() && !"0".equals(tid)) body.put("thread_id", tid);
             body.put("caption", captionInput.getText().toString().trim());
             if (selectedTtl != 0) body.put("ttl", selectedTtl);
+            long replyToId = getIntent().getLongExtra("reply_to_id", 0L);
+            if (replyToId > 0) body.put("reply_to_id", replyToId);
             JSONArray arr = new JSONArray();
             for (MediaItem mi : selected) {
                 JSONObject o = new JSONObject();
@@ -468,10 +459,7 @@ public class GalleryPickerActivity extends Activity {
                         if (mi.isVideo) {
                             b = ThumbnailUtils.createVideoThumbnail(mi.path, MediaStore.Images.Thumbnails.MINI_KIND);
                         } else {
-                            BitmapFactory.Options o = new BitmapFactory.Options();
-                            o.inSampleSize = 4;
-                            o.inPreferredConfig = Bitmap.Config.RGB_565;
-                            b = BitmapFactory.decodeFile(mi.path, o);
+                            b = decodeOrientedThumb(mi.path, 4);
                         }
                     } catch (Exception ignored) {}
                     if (b != null) {
@@ -482,6 +470,94 @@ public class GalleryPickerActivity extends Activity {
                 });
             }
             return cell;
+        }
+    }
+    public static Bitmap decodeOrientedThumb(String path, int sampleSize) {
+        if (path == null) return null;
+        try {
+            BitmapFactory.Options bo = new BitmapFactory.Options();
+            bo.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(path, bo);
+            int targetMax = sampleSize <= 2 ? 960 : 256;
+            int maxDim = Math.max(bo.outWidth, bo.outHeight);
+            int dynSample = Math.max(1, sampleSize);
+            while (maxDim / dynSample > targetMax) dynSample *= 2;
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inSampleSize = dynSample;
+            o.inPreferredConfig = Bitmap.Config.RGB_565;
+            Bitmap b = BitmapFactory.decodeFile(path, o);
+            if (b == null) return null;
+            int rot = 0;
+            try {
+                android.media.ExifInterface exif = new android.media.ExifInterface(path);
+                int ori = exif.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_NORMAL);
+                if (ori == android.media.ExifInterface.ORIENTATION_ROTATE_90) rot = 90;
+                else if (ori == android.media.ExifInterface.ORIENTATION_ROTATE_180) rot = 180;
+                else if (ori == android.media.ExifInterface.ORIENTATION_ROTATE_270) rot = 270;
+            } catch (Exception ignored) {}
+            if (rot != 0) {
+                android.graphics.Matrix mx = new android.graphics.Matrix();
+                mx.postRotate(rot);
+                Bitmap rb = Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), mx, true);
+                if (rb != b) b.recycle();
+                b = rb;
+            }
+            return b;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+    private class TtlCircleButton extends View {
+        private final android.graphics.Paint circleStroke = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Paint circleFill = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Paint flamePaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Paint badgeText = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private int ttlVal = 0;
+
+        TtlCircleButton(android.content.Context ctx) {
+            super(ctx);
+            circleStroke.setStyle(android.graphics.Paint.Style.STROKE);
+            circleStroke.setStrokeWidth(ThemeManager.dp(ctx, 1.8f));
+            circleStroke.setColor(0xFFFFFFFF);
+            circleFill.setStyle(android.graphics.Paint.Style.FILL);
+            circleFill.setColor(ThemeManager.getAccentColor(ctx));
+            flamePaint.setStyle(android.graphics.Paint.Style.FILL);
+            flamePaint.setColor(0xFFFFFFFF);
+            badgeText.setColor(0xFFFFFFFF);
+            badgeText.setTextAlign(android.graphics.Paint.Align.CENTER);
+            badgeText.setTextSize(ThemeManager.dp(ctx, 8.5f));
+            badgeText.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        }
+
+        void setTtl(int t) {
+            this.ttlVal = t;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas c) {
+            super.onDraw(c);
+            int w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float cx = w / 2f, cy = h / 2f;
+            float r = Math.min(w, h) / 2f - ThemeManager.dp(getContext(), 2f);
+            if (ttlVal != 0) {
+                circleFill.setColor(ThemeManager.getAccentColor(getContext()));
+                c.drawCircle(cx, cy, r, circleFill);
+            }
+            c.drawCircle(cx, cy, r, circleStroke);
+            float d = r * 0.46f;
+            float fy = ttlVal != 0 ? cy - d * 0.22f : cy;
+            android.graphics.Path fl = new android.graphics.Path();
+            fl.moveTo(cx, fy - d * 0.9f);
+            fl.cubicTo(cx + d * 0.56f, fy - d * 0.3f, cx + d * 0.68f, fy + d * 0.35f, cx, fy + d * 0.82f);
+            fl.cubicTo(cx - d * 0.68f, fy + d * 0.35f, cx - d * 0.56f, fy - d * 0.3f, cx, fy - d * 0.9f);
+            fl.close();
+            c.drawPath(fl, flamePaint);
+            if (ttlVal != 0) {
+                String lbl = ttlVal == -1 ? "1×" : (ttlVal + "с");
+                c.drawText(lbl, cx, cy + r * 0.72f, badgeText);
+            }
         }
     }
 }

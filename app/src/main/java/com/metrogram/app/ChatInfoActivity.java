@@ -409,12 +409,24 @@ public class ChatInfoActivity extends Activity {
                         vlp.setMargins(ThemeManager.dp(this, 4), 0, 0, ThemeManager.dp(this, 4));
                         cell.addView(vb, vlp);
                     }
+                    final String mediaSrc = it.optString("src", thumb);
+                    cell.setOnClickListener(v -> {
+                        if (!mediaSrc.isEmpty()) {
+                            Intent mv = new Intent(this, MediaViewerActivity.class);
+                            mv.putExtra("kind", isVid ? "video" : "photo");
+                            mv.putExtra("url", mediaSrc);
+                            mv.putExtra("msg_id", msgId);
+                            startActivity(mv);
+                        }
+                    });
                     if (msgId > 0) {
-                        cell.setOnClickListener(v -> {
+                        cell.setOnLongClickListener(v -> {
+                            v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
                             Intent res = new Intent();
                             res.putExtra("jump_msg_id", msgId);
                             setResult(RESULT_OK, res);
                             finish();
+                            return true;
                         });
                     }
                     grid.addView(cell);
@@ -445,6 +457,17 @@ public class ChatInfoActivity extends Activity {
                         if (dur > 0) {
                             player.setDefaultStatus((dur / 60) + ":" + (dur % 60 < 10 ? "0" : "") + (dur % 60));
                         }
+                        final long aMsgId = it.optLong("id", 0);
+                        if (aMsgId > 0) {
+                            player.setOnLongClickListener(v -> {
+                                v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                                Intent res = new Intent();
+                                res.putExtra("jump_msg_id", aMsgId);
+                                setResult(RESULT_OK, res);
+                                finish();
+                                return true;
+                            });
+                        }
                         contentBox.addView(player, new LinearLayout.LayoutParams(-1, -2));
                         View div = new View(this);
                         div.setBackgroundColor(ThemeManager.borderColor(this));
@@ -458,27 +481,130 @@ public class ChatInfoActivity extends Activity {
                         contentBox.addView(row);
                     }
                 }
+            } else if ("files".equals(tab)) {
+                for (int i = 0; i < items.length(); i++) {
+                    JSONObject it = items.optJSONObject(i);
+                    if (it == null) continue;
+                    final long fMsgId = it.optLong("id", 0);
+                    String fUrl = it.optString("file_url", "");
+                    String fName = it.optString("file_name", it.optString("title", "Файл"));
+                    long fSz = it.optLong("file_size", 0L);
+                    if (!fUrl.isEmpty()) {
+                        com.metrogram.app.ui.MetroFileDownloadView fdv = new com.metrogram.app.ui.MetroFileDownloadView(
+                            this, fUrl, fName, fSz, false, (file, fn) -> saveFileToDownloads(file, fn));
+                        fdv.setPadding(0, ThemeManager.dp(this, 6), 0, ThemeManager.dp(this, 6));
+                        if (fMsgId > 0) {
+                            fdv.setOnLongClickListener(v -> {
+                                v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                                Intent res = new Intent();
+                                res.putExtra("jump_msg_id", fMsgId);
+                                setResult(RESULT_OK, res);
+                                finish();
+                                return true;
+                            });
+                        }
+                        contentBox.addView(fdv);
+                        View div = new View(this);
+                        div.setBackgroundColor(ThemeManager.borderColor(this));
+                        contentBox.addView(div, new LinearLayout.LayoutParams(-1, Math.max(1, ThemeManager.dp(this, 0.7f))));
+                    }
+                }
             } else {
                 for (int i = 0; i < items.length(); i++) {
                     JSONObject it = items.optJSONObject(i);
                     if (it == null) continue;
-                    TextView row = new TextView(this);
+                    final long itMsgId = it.optLong("id", 0);
+                    String thumb = it.optString("thumb", "");
                     String lbl = it.optString("title", it.optString("text", it.optString("url", "Элемент")));
+                    final String url = it.optString("url", "");
+                    LinearLayout rowWrap = new LinearLayout(this);
+                    rowWrap.setOrientation(LinearLayout.HORIZONTAL);
+                    rowWrap.setGravity(Gravity.CENTER_VERTICAL);
+                    rowWrap.setPadding(0, ThemeManager.dp(this, 8), 0, ThemeManager.dp(this, 8));
+                    if (!thumb.isEmpty()) {
+                        ImageView tiv = new ImageView(this);
+                        tiv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                        int tsz = ThemeManager.dp(this, 44);
+                        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(tsz, tsz);
+                        tlp.rightMargin = ThemeManager.dp(this, 10);
+                        ApiClient.loadImage(this, thumb, true, bmp -> { if (bmp != null) tiv.setImageBitmap(bmp); });
+                        rowWrap.addView(tiv, tlp);
+                    }
+                    TextView row = new TextView(this);
                     row.setText(lbl);
                     row.setTextSize(14);
-                    row.setTextColor(ThemeManager.textColor(this));
-                    row.setPadding(0, ThemeManager.dp(this, 8), 0, ThemeManager.dp(this, 8));
-                    String url = it.optString("url", "");
+                    row.setTextColor(!url.isEmpty() ? ThemeManager.getAccentColor(this) : ThemeManager.textColor(this));
+                    rowWrap.addView(row, new LinearLayout.LayoutParams(0, -2, 1f));
                     if (!url.isEmpty()) {
-                        row.setTextColor(ThemeManager.getAccentColor(this));
-                        row.setOnClickListener(v -> {
-                            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception ignored) {}
+                        rowWrap.setOnClickListener(v -> openSmartUrl(url));
+                    }
+                    if (itMsgId > 0) {
+                        rowWrap.setOnLongClickListener(v -> {
+                            v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                            Intent res = new Intent();
+                            res.putExtra("jump_msg_id", itMsgId);
+                            setResult(RESULT_OK, res);
+                            finish();
+                            return true;
                         });
                     }
-                    contentBox.addView(row);
+                    contentBox.addView(rowWrap);
+                    View div = new View(this);
+                    div.setBackgroundColor(ThemeManager.borderColor(this));
+                    contentBox.addView(div, new LinearLayout.LayoutParams(-1, Math.max(1, ThemeManager.dp(this, 0.7f))));
                 }
             }
         });
+    }
+
+    private void openSmartUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.trim().isEmpty()) return;
+        String u = rawUrl.trim();
+        if (!u.contains("://")) u = "https://" + u;
+        try {
+            Uri uri = Uri.parse(u);
+            String host = uri.getHost() != null ? uri.getHost().toLowerCase(java.util.Locale.US) : "";
+            if (("t.me".equals(host) || "telegram.me".equals(host)) && uri.getPathSegments() != null && !uri.getPathSegments().isEmpty()) {
+                String seg0 = uri.getPathSegments().get(0);
+                if (seg0 != null && !seg0.isEmpty() && !seg0.startsWith("+") && !"joinchat".equalsIgnoreCase(seg0) && !"c".equalsIgnoreCase(seg0)) {
+                    final String finalUrl = u;
+                    ApiClient.getJson(this, "/resolve_username?u=" + ApiClient.enc(seg0), (c, j, e) -> {
+                        if (c == 200 && j != null && !j.optString("cid", "").isEmpty()) {
+                            Intent it = new Intent(this, ChatActivity.class);
+                            it.putExtra("cid", j.optString("cid"));
+                            it.putExtra("title", j.optString("title", "Чат"));
+                            it.putExtra("type", j.optString("type", "private"));
+                            startActivity(it);
+                        } else {
+                            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(finalUrl))); } catch (Exception ignored) {}
+                        }
+                    });
+                    return;
+                }
+            }
+            startActivity(new Intent(Intent.ACTION_VIEW, uri));
+        } catch (Exception ignored) {}
+    }
+
+    private void saveFileToDownloads(java.io.File src, String fileName) {
+        new Thread(() -> {
+            try {
+                java.io.File dlDir = new java.io.File(android.os.Environment.getExternalStoragePublicDirectory(
+                    android.os.Environment.DIRECTORY_DOWNLOADS), "WPgram");
+                if (!dlDir.exists()) dlDir.mkdirs();
+                String safe = fileName.replaceAll("[^a-zA-Z0-9а-яА-ЯёЁ._-]", "_");
+                java.io.File dst = new java.io.File(dlDir, safe);
+                try (java.io.FileInputStream in = new java.io.FileInputStream(src);
+                     java.io.FileOutputStream out = new java.io.FileOutputStream(dst)) {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                }
+                runOnUiThread(() -> android.widget.Toast.makeText(this, "Сохранено в Downloads/WPgram/" + safe, android.widget.Toast.LENGTH_SHORT).show());
+            } catch (Exception ex) {
+                runOnUiThread(() -> android.widget.Toast.makeText(this, "Ошибка сохранения", android.widget.Toast.LENGTH_SHORT).show());
+            }
+        }).start();
     }
 
     private void addEmptyLabel(String txt) {

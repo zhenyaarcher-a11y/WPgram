@@ -111,6 +111,7 @@ public class Strings {
             case "video_rear_cam": return en ? "Start video message with rear camera" : "Начинать видеосообщение с задней камеры";
             case "send_on_enter": return en ? "Send by Enter" : "Отправка по Enter";
             case "separate_attach_btn": return en ? "Separate attach button near Send" : "Кнопка скрепки отдельно у отправки";
+            case "check_updates": return en ? "Check for updates" : "Проверить обновления";
             default: return key;
         }
     }

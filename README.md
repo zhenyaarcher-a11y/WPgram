@@ -1,65 +1,27 @@
 # WPgram
 
-A pure-Java native Android Telegram client crafted in authentic **Windows Phone 8 / Metro** design, powered directly by **TDLib 1.8.56** — with zero WebView and zero Python runtime.
+Неофициальный Android-клиент Telegram в стиле **Windows Phone 8 (Metro UI)**, написанный целиком на чистой Java поверх TDLib.
 
-## Features
+Идея проекта — перенести классический интерфейс Windows Phone 8 на Android без WebView, тяжёлых фреймворков и лишних обёрток: панорамные вкладки (Pivot), строгая типографика `sans-serif-light`, плоские тайлы, круглые кнопки в нижней панели и минималистичные переходы, чтобы приложение оставалось лёгким и нормально работало даже на старых устройствах вроде Galaxy Alpha с Android 5.0.
 
-### Windows Phone 8 / Metro UI
+<p align="center">
+  <img src="screenshots/home.png" width="230" alt="Chats list" />
+  &nbsp;&nbsp;
+  <img src="screenshots/chat.png" width="230" alt="Chat screen" />
+  &nbsp;&nbsp;
+  <img src="screenshots/tablet.png" width="440" alt="Tablet split view" />
+</p>
 
-* **Metro Pivot Navigation**: Clean panorama-style tabs for Chats, Groups, Channels, Profile, and Settings.
+## О проекте
 
-* **Themes & Scaling**: Light and Dark modes, classic WP8 accent color tiles, and adjustable UI scaling.
+Весь интерфейс собирается нативно из кода без XML-разметки и сторонних UI-библиотек, а логика работы с Telegram завязана напрямую на **TDLib 1.8.56** через встроенный локальный HTTP-мост.
 
-* **Fluid Gestures**: Finger-following swipe-back navigation across screens (automatically disabled over horizontal scrollers) and swipe-left-to-reply on any message.
+- **Для телефонов и планшетов**: на смартфоне используется классическая одноэкранная навигация в портрете, а на планшетах в горизонтальной ориентации экран автоматически делится на две колонки (список чатов слева и активный чат справа).
+- **Минимальные требования**: Android 5.0 (API 21) и выше.
+- **Сборка и зависимости**: чистая Java 11, `com.github.tdlibx:td:1.8.56` (TDLib), `lottie` для `.tgs`, `zxing` для входа по QR-коду и `concentus` для воспроизведения голосовых на старых версиях Android.
 
-* **Authentic Audio & Loaders**: Custom-drawn `Win10DotsLoaderView`, synthesized Windows Phone 8 notification chimes, and subtle in-chat send/receive sounds (respecting system silent mode).
+## Как собрать
 
-### Messaging & Rich Content
-
-* **Full Telegram Messaging**: Send, edit (with live `edited` indicator), delete, forward with comments, pin messages (with Telegram-style pin bar & all-pinned list), react with emoji, and vote in polls.
-
-* **Rich Text & Smart Links**: Bold, italic, underline, strikethrough, monospace, mentions, clickable URLs, and native in-app resolution for `t.me/` & `tg://` links.
-
-* **Supergroups (Forum Topics)**: Horizontal topic switcher bar inside forum supergroups for jumping between sub-channels.
-
-* **Global Search**: Search local chats and public Telegram peers with cached chat avatars.
-
-### Media, Stickers & Bots
-
-* **Inline Gallery & Albums**: Slide-out gallery below the input bar with multi-select, horizontal preview pager, captions, and grouped album bubbles with real-time upload progress.
-
-* **Self-Destructing Photos**: Send view-once or timed (`5s`, `10s`, `30s`) secret photos and view incoming ones with `FLAG_SECURE` and a live countdown timer.
-
-* **Animated Stickers & GIFs**: Vector `.tgs` stickers (via Lottie), looping `.webm` video stickers, and auto-playing GIFs with instant inline `minithumbnail` previews.
-
-* **Voice, Video Notes & Files**: Hold-to-record voice messages and circular video notes (with live audio-reactive equalizer/ring, 3D camera flip, and rear/front default setting), plus a WP8-styled file downloader showing live MB progress and cancel support.
-
-* **Bot Ecosystem**: Full support for inline message buttons (`url`, `callback`, `switch_inline`), `@bot query` inline mode (with 3×N square media grid and long-press fullscreen preview), and custom bot reply keyboards below the input bar.
-
-### Background Notifications
-
-* Foreground sync service (`MetrogramNotifyService`) with inline **Reply** (`RemoteInput`) and **Mark as Read** actions directly in the notification shade.
-
-* Optional `@mention` / reply bypass for muted chats, plus automatic suppression for the currently open chat.
-
-## Tech Stack
-
-* **Language**: Pure Java (Android SDK)
-
-* **Min / Target SDK**: `minSdk 21` (Android 5.0) / `targetSdk 34` (Android 14)
-
-* **Libraries**:
-
-  * `com.github.tdlibx:td:1.8.56` (TDLib)
-
-  * `com.google.zxing:core:3.5.3` (QR code login)
-
-  * `com.airbnb.android:lottie:6.4.0` (`.tgs` animated stickers)
-
-## Building
-
-1. Open the `WPgramJavaTDLib` project in **Android Studio**.
-
-2. Let Gradle sync dependencies (requires JitPack & Maven Central).
-
-3. Build via **Build → Build APK(s)** or **Build → Generate Signed Bundle / APK...** for a release build.
+1. Открой папку `WPgramJavaTDLib` в **Android Studio**.
+2. Дождись синхронизации Gradle.
+3. Собери APK через **Build → Build APK(s)** или **Build → Generate Signed Bundle / APK...** (в `release`-сборке включено сжатие R8 и фильтрация под ARM).

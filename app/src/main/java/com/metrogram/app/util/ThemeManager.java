@@ -89,6 +89,9 @@ public class ThemeManager {
     public static int borderColor(Context c) { return isLight(c) ? 0xFFDDDDDD : 0xFF262626; }
 
     public static void applyWindowBars(Activity a) {
+        if (a != null && !isTablet(a) && a.getParent() == null) {
+            try { a.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT); } catch (Exception ignored) {}
+        }
         Window w = a.getWindow();
         w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(bgColor(a)));
         if (Build.VERSION.SDK_INT >= 21) {
@@ -126,6 +129,22 @@ public class ThemeManager {
         prefs(c).edit().putFloat("ui_scale", scale).apply();
     }
 
+    private static android.graphics.Typeface LIGHT_TF;
+    public static android.graphics.Typeface lightTypeface() {
+        if (LIGHT_TF == null) LIGHT_TF = android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL);
+        return LIGHT_TF;
+    }
+
+    public static boolean isTablet(Context c) {
+        if (c == null) return false;
+        return c.getResources().getConfiguration().smallestScreenWidthDp >= 600;
+    }
+
+    public static boolean isSplitScreen(Context c) {
+        if (!isTablet(c)) return false;
+        return c.getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+    }
+
     public static int dp(Context c, float v) {
         return Math.round(v * c.getResources().getDisplayMetrics().density * getUiScale(c));
     }
@@ -149,7 +168,7 @@ public class ThemeManager {
             int h = v.getHeight();
             if (w <= 0 || h <= 0) return;
 
-            float sharpScale = 0.5f;
+            float sharpScale = 0.35f;
             int sw = Math.max(1, Math.round(w * sharpScale));
             int sh = Math.max(1, Math.round(h * sharpScale));
             android.graphics.Bitmap sharp = android.graphics.Bitmap.createBitmap(sw, sh, android.graphics.Bitmap.Config.RGB_565);
@@ -158,7 +177,7 @@ public class ThemeManager {
             cs.scale(sharpScale, sharpScale);
             v.draw(cs);
 
-            float blurScale = 0.20f;
+            float blurScale = 0.15f;
             int bw = Math.max(1, Math.round(w * blurScale));
             int bh = Math.max(1, Math.round(h * blurScale));
             android.graphics.Bitmap blurred = android.graphics.Bitmap.createBitmap(bw, bh, android.graphics.Bitmap.Config.ARGB_8888);
@@ -169,11 +188,11 @@ public class ThemeManager {
             fastBoxBlur(blurred, 8);
 
             BACKDROPS.add(new BackdropPair(sharp, blurred));
-            if (BACKDROPS.size() > 6) {
+            if (BACKDROPS.size() > 2) {
                 BackdropPair old = BACKDROPS.remove(0);
                 if (old != null) {
-                    if (old.sharp != null && !old.sharp.isRecycled()) old.sharp.recycle();
-                    if (old.blurred != null && !old.blurred.isRecycled()) old.blurred.recycle();
+                    // let GC collect
+                    // let GC collect
                 }
             }
         } catch (Throwable ignored) {}
@@ -190,8 +209,8 @@ public class ThemeManager {
         if (!BACKDROPS.isEmpty()) {
             BackdropPair p = BACKDROPS.remove(BACKDROPS.size() - 1);
             if (p != null) {
-                if (p.sharp != null && !p.sharp.isRecycled()) p.sharp.recycle();
-                if (p.blurred != null && !p.blurred.isRecycled()) p.blurred.recycle();
+                // let GC collect
+                // let GC collect
             }
         }
     }
@@ -260,6 +279,14 @@ public class ThemeManager {
 
     public static boolean isSeparateAttachBtn(Context c) {
         return prefs(c).getBoolean("separate_attach_btn", true);
+    }
+
+    public static String getQuickReaction(Context c) {
+        return prefs(c).getString("quick_reaction", "👍");
+    }
+
+    public static void setQuickReaction(Context c, String emoji) {
+        prefs(c).edit().putString("quick_reaction", (emoji == null || emoji.isEmpty()) ? "👍" : emoji).apply();
     }
 
     public static void setSeparateAttachBtn(Context c, boolean v) {

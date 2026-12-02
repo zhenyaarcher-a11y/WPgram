@@ -34,6 +34,7 @@ import com.metrogram.app.ui.MetroBubbleLayout;
 import com.metrogram.app.ui.MetroAudioPlayerView;
 import com.metrogram.app.ui.MetroVideoNoteView;
 import com.metrogram.app.ui.MetroCircleButton;
+import com.metrogram.app.ui.MetroGlyphView;
 import com.metrogram.app.ui.Win10DotsLoaderView;
 import com.metrogram.app.util.MetroAudioManager;
 import com.metrogram.app.util.Strings;
@@ -56,6 +57,7 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
     private static final int REQ_VIDEO_NOTE = 106;
     private Uri cameraOutputUri = null;
     private String chatId, chatTitle, chatType;
+    private boolean isEmbedded = false;
     private final List<MessageItem> messages = new ArrayList<>();
     private final Set<Long> seenIds = new HashSet<>();
     private final Set<Long> animatedIds = new HashSet<>();
@@ -64,19 +66,29 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
     private ListView listView;
     private Win10DotsLoaderView chatLoader;
 
+    private boolean msgSelectMode = false;
+    private final java.util.Set<Long> selectedMsgIds = new java.util.LinkedHashSet<>();
+    private LinearLayout msgSelectBar;
+    private TextView msgSelCountTv;
     private LinearLayout titleWrap, topActionsWrap, replyBar, searchNavBar, normalFormBar, channelBottomBar, emojiPanel, attachMenu, stickerGridBox, emojiGridBox;
     private TextView tabEmojiBtn, tabStickerBtn;
-    private LinearLayout mentionPopup, mentionList, stickerCatRow, stickerItemsBox, emojiCatRow, emojiItemsBox;
-    private android.widget.ScrollView emojiScroll;
+    private LinearLayout mentionPopup, mentionList, stickerCatRow, emojiCatRow;
+    private android.widget.GridView emojiGridView, stickerGridView;
+    private android.widget.BaseAdapter emojiGridAdapter, stickerGridAdapter;
+    private final java.util.List<JSONObject> emojiAdapterData = new java.util.ArrayList<>();
+    private final java.util.List<String[]> stickerAdapterData = new java.util.ArrayList<>();
+    private TextView emojiStatusTv, stickerStatusTv;
     private final List<String[]> chatMembers = new ArrayList<>();
     private final List<String> galPaths = new ArrayList<>();
     private final List<Boolean> galIsVid = new ArrayList<>();
     private final List<Integer> galSelectedIdx = new ArrayList<>();
-    private final java.util.Map<String, android.graphics.Bitmap> galThumbs = new java.util.concurrent.ConcurrentHashMap<>();
+    private final android.util.LruCache<String, android.graphics.Bitmap> galThumbs = new android.util.LruCache<String, android.graphics.Bitmap>(6144) {
+        @Override protected int sizeOf(String k, android.graphics.Bitmap v) { return Math.max(1, v.getByteCount() / 1024); }
+    };
     private final java.util.concurrent.ExecutorService galPool = java.util.concurrent.Executors.newFixedThreadPool(4);
     private android.widget.GridView inlineGalGrid;
     private android.widget.BaseAdapter inlineGalAdapter;
-    private TextView inlineGalDoneBtn;
+    private android.widget.FrameLayout inlineGalDoneBtn;
     private boolean inlineGalLoaded = false;
     private boolean membersLoaded = false;
     private boolean membersLoading = false;
@@ -99,6 +111,7 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
     private float recStartX, recStartY;
     private long recStartMs = 0;
     private android.media.MediaRecorder mediaRec = null;
+    private com.metrogram.app.util.SquareCameraRecorder squareRec = null;
     private java.io.File recFile = null;
     @SuppressWarnings("deprecation")
     private android.hardware.Camera recCamera = null;
@@ -116,7 +129,9 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
         public void run() {
             if (!recordingActive) return;
             float norm = 0.15f;
-            if (mediaRec != null) {
+            if (squareRec != null) {
+                norm = Math.min(1f, Math.max(0.12f, squareRec.getMaxAmplitude() / 16000f));
+            } else if (mediaRec != null) {
                 try {
                     int maxA = mediaRec.getMaxAmplitude();
                     norm = Math.min(1f, Math.max(0.12f, maxA / 16000f));
@@ -144,6 +159,11 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
     };
 
     private long replyToId = 0;
+    private long animateReactionMsgId = 0;
+    private String animateReactionEmoji = "";
+    private int animateReactionKind = 0;
+    private long pendingReactionMsgId = 0;
+    private long pendingReactionUntilMs = 0;
     private long editingMsgId = 0;
     private boolean isSearchMode = false;
     private final List<Long> searchMatches = new ArrayList<>();
@@ -154,8 +174,14 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
     private android.widget.HorizontalScrollView forumTopicsBar;
     private LinearLayout forumTopicsRow;
     private android.widget.ScrollView botKeyboardScroll;
+    private android.widget.FrameLayout stickerPreviewOverlay;
+    private LinearLayout bottomBar, stickerPackSheet;
+    private int lastKeyboardHeight = 0;
+    private static final java.util.Map<String, String> tgEmojiMap = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ExecutorService TGS_POOL = java.util.concurrent.Executors.newFixedThreadPool(2);
+    private ImageView stickerPreviewImg;
     private LinearLayout botKeyboardBox;
-    private TextView btnBotKb;
+    private MetroGlyphView btnBotKb;
     private String lastBotKbJson = "";
     private boolean botKbUserHidden = false;
     private final java.util.Map<Long, TextView> uploadMbViews = new java.util.HashMap<>();
@@ -270,6 +296,7 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (isEmbedded) return super.dispatchTouchEvent(ev);
         if (recordingActive) return super.dispatchTouchEvent(ev);
         View content = swipeRootView != null ? swipeRootView : findViewById(android.R.id.content);
         int sw = getResources().getDisplayMetrics().widthPixels;
@@ -352,13 +379,20 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        ThemeManager.applyWindowBars(this);
+        isEmbedded = getIntent().getBooleanExtra("embedded", false);
+        if (!isEmbedded && !ThemeManager.isTablet(this)) {
+            setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        }
+        if (!isEmbedded) ThemeManager.applyWindowBars(this);
         updateAudioBarUi();
         chatId = getIntent().getStringExtra("cid");
         chatTitle = getIntent().getStringExtra("title");
         chatType = getIntent().getStringExtra("type");
         if (chatTitle == null) chatTitle = "ЧАТ";
+        lastKeyboardHeight = getSharedPreferences("metrogram_prefs", MODE_PRIVATE).getInt("kb_height", ThemeManager.dp(this, 260));
         buildUi();
+        loadTelegramEmojiMap();
+        attachKeyboardHeightWatcher();
         fetchMessages(true);
         loadPinned();
         loadMentions();
@@ -372,6 +406,7 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
     protected void onDestroy() {
         if (isFinishing() && !backdropPopped) { backdropPopped = true; ThemeManager.popBackdrop(); }
         MetroAudioManager.removeListener(this);
+        try { galThumbs.evictAll(); } catch (Exception ignored) {}
         super.onDestroy();
     }
 
@@ -380,8 +415,9 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
         super.onResume();
         applySendOnEnterSetting();
         applyInputButtonsMode();
-        ThemeManager.applyWindowBars(this);
+        if (!isEmbedded) ThemeManager.applyWindowBars(this);
         try { activeChatId = Long.parseLong(chatId); } catch (Exception ignored) { activeChatId = 0L; }
+        MetrogramNotifyService.cancelChatNotification(this, chatId);
         handler.removeCallbacks(pollTask);
         handler.removeCallbacks(uploadProgressTick);
         handler.postDelayed(pollTask, 2500);
@@ -391,6 +427,7 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
     protected void onPause() {
         if (recordingActive) stopAndFinishRecording(false);
         activeChatId = 0L;
+        ApiClient.getJson(this, "/close_chat?id=" + ApiClient.enc(chatId), null);
         handler.removeCallbacks(pollTask);
         handler.removeCallbacks(uploadProgressTick);
         super.onPause();
@@ -516,6 +553,7 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
         MetroCircleButton btnBack = new MetroCircleButton(this, MetroCircleButton.IconType.BACK);
         btnBack.setId(ThemeManager.genId());
         btnBack.setOnClickListener(v -> finish());
+        if (isEmbedded) btnBack.setVisibility(View.GONE);
         RelativeLayout.LayoutParams bklp = new RelativeLayout.LayoutParams(ThemeManager.dp(this, 32), ThemeManager.dp(this, 32));
         bklp.addRule(RelativeLayout.CENTER_VERTICAL);
         bklp.rightMargin = ThemeManager.dp(this, 10);
@@ -538,7 +576,7 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
             it.putExtra("title", chatTitle);
             it.putExtra("type", chatType);
             ThemeManager.captureBackdrop(this);
-            startActivityForResult(it, REQ_CHAT_INFO);
+            (getParent() != null ? getParent() : this).startActivityForResult(it, REQ_CHAT_INFO);
         });
         headerTitleTv = new TextView(this);
         headerTitleTv.setText(chatTitle.toUpperCase());
@@ -587,6 +625,41 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
         talp.addRule(RelativeLayout.CENTER_VERTICAL);
         topBar.addView(topActionsWrap, talp);
 
+        msgSelectBar = new LinearLayout(this);
+        msgSelectBar.setOrientation(LinearLayout.HORIZONTAL);
+        msgSelectBar.setGravity(Gravity.CENTER_VERTICAL);
+        msgSelectBar.setVisibility(View.GONE);
+
+        msgSelCountTv = new TextView(this);
+        msgSelCountTv.setTextSize(19);
+        msgSelCountTv.setTextColor(ThemeManager.getAccentColor(this));
+        msgSelCountTv.setTypeface(Typeface.DEFAULT_BOLD);
+        msgSelectBar.addView(msgSelCountTv, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        int msSz = ThemeManager.dp(this, 30);
+        MetroCircleButton bMsCopy = new MetroCircleButton(this, MetroCircleButton.IconType.COPY);
+        bMsCopy.setOnClickListener(v -> copySelectedMessages());
+        MetroCircleButton bMsFwd = new MetroCircleButton(this, MetroCircleButton.IconType.FORWARD);
+        bMsFwd.setOnClickListener(v -> forwardSelectedMessages());
+        MetroCircleButton bMsDel = new MetroCircleButton(this, MetroCircleButton.IconType.DELETE);
+        bMsDel.setOnClickListener(v -> confirmDeleteSelectedMessages());
+        MetroCircleButton bMsClose = new MetroCircleButton(this, MetroCircleButton.IconType.CLOSE);
+        bMsClose.setOnClickListener(v -> exitMsgSelectMode());
+
+        LinearLayout.LayoutParams mslp = new LinearLayout.LayoutParams(msSz, msSz);
+        mslp.leftMargin = ThemeManager.dp(this, 10);
+        msgSelectBar.addView(bMsCopy, mslp);
+        msgSelectBar.addView(bMsFwd, mslp);
+        msgSelectBar.addView(bMsDel, mslp);
+        msgSelectBar.addView(bMsClose, mslp);
+
+        RelativeLayout.LayoutParams mblp = new RelativeLayout.LayoutParams(-1, -2);
+        mblp.addRule(RelativeLayout.RIGHT_OF, btnBack.getId());
+        mblp.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
+        mblp.addRule(RelativeLayout.CENTER_VERTICAL);
+        mblp.leftMargin = ThemeManager.dp(this, 10);
+        topBar.addView(msgSelectBar, mblp);
+
         RelativeLayout.LayoutParams tplp = new RelativeLayout.LayoutParams(-1, ThemeManager.dp(this, 56));
         tplp.addRule(RelativeLayout.ALIGN_PARENT_TOP);
         root.addView(topBar, tplp);
@@ -634,13 +707,13 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
         pinTextCol.addView(pinBarTv);
         pinBarWrap.addView(pinTextCol, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        TextView pinListBtn = new TextView(this);
-        pinListBtn.setText("☰");
-        pinListBtn.setTextSize(16);
-        pinListBtn.setTextColor(ThemeManager.subTextColor(this));
-        pinListBtn.setPadding(ThemeManager.dp(this, 12), ThemeManager.dp(this, 8), ThemeManager.dp(this, 12), ThemeManager.dp(this, 8));
+        MetroGlyphView pinListBtn = new MetroGlyphView(this, MetroGlyphView.Glyph.MENU, ThemeManager.subTextColor(this), 1.8f);
+        int plSz = ThemeManager.dp(this, 26);
+        LinearLayout.LayoutParams plLp = new LinearLayout.LayoutParams(plSz, plSz);
+        plLp.leftMargin = ThemeManager.dp(this, 8);
+        plLp.rightMargin = ThemeManager.dp(this, 4);
         pinListBtn.setOnClickListener(v -> showAllPinnedDialog());
-        pinBarWrap.addView(pinListBtn);
+        pinBarWrap.addView(pinListBtn, plLp);
 
         pinBarWrap.setOnClickListener(v -> {
             if (pinnedItems.isEmpty()) return;
@@ -736,7 +809,7 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
         root.addView(topBannerSlot, pblp);
 
         // 3. Нижняя серая панель 44dp (поверх плавающих кнопок)
-        LinearLayout bottomBar = new LinearLayout(this);
+        bottomBar = new LinearLayout(this);
         bottomBar.setId(ThemeManager.genId());
         bottomBar.setOrientation(LinearLayout.VERTICAL);
         bottomBar.setBackgroundColor(ThemeManager.barColor(this));
@@ -759,15 +832,26 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
         msgInput.setTextColor(0xFF000000);
         msgInput.setHintTextColor(0xFF888888);
         msgInput.setTextSize(15);
+        msgInput.setSingleLine(false);
+        msgInput.setMinLines(1);
+        msgInput.setMaxLines(3);
+        msgInput.setVerticalScrollBarEnabled(true);
+        msgInput.setMinHeight(ThemeManager.dp(this, 34));
         msgInput.setPadding(ThemeManager.dp(this, 8), ThemeManager.dp(this, 4), ThemeManager.dp(this, 8), ThemeManager.dp(this, 4));
         applySendOnEnterSetting();
         applyInputButtonsMode();
-        LinearLayout.LayoutParams inlp = new LinearLayout.LayoutParams(0, ThemeManager.dp(this, 34), 1f);
+        LinearLayout.LayoutParams inlp = new LinearLayout.LayoutParams(0, -2, 1f);
         inlp.rightMargin = ThemeManager.dp(this, 6);
         msgInput.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            private boolean applyingEm = false;
             @Override public void afterTextChanged(android.text.Editable s) {
+                if (!applyingEm) {
+                    applyingEm = true;
+                    applyTelegramEmojiSpansToEditable(s);
+                    applyingEm = false;
+                }
                 onInputChangedForMention(s.toString());
                 updateSendBtnIcon();
             }
@@ -826,11 +910,7 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
             }
             return false;
         });
-        btnBotKb = new TextView(this);
-        btnBotKb.setText("⌘");
-        btnBotKb.setTextSize(17);
-        btnBotKb.setGravity(Gravity.CENTER);
-        btnBotKb.setTextColor(ThemeManager.textColor(this));
+        btnBotKb = new MetroGlyphView(this, MetroGlyphView.Glyph.BOT_KB, ThemeManager.textColor(this), 1.6f);
         btnBotKb.setBackgroundColor(0x22888888);
         btnBotKb.setVisibility(View.GONE);
         btnBotKb.setOnClickListener(v -> {
@@ -945,7 +1025,8 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
         LinearLayout bottomDock = new LinearLayout(this);
         bottomDock.setId(ThemeManager.genId());
         bottomDock.setOrientation(LinearLayout.VERTICAL);
-        bottomDock.addView(bottomBar, new LinearLayout.LayoutParams(-1, ThemeManager.dp(this, 44)));
+        bottomBar.setMinimumHeight(ThemeManager.dp(this, 44));
+        bottomDock.addView(bottomBar, new LinearLayout.LayoutParams(-1, -2));
 
         botKeyboardScroll = new android.widget.ScrollView(this) {
             @Override
@@ -975,13 +1056,11 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
         replyInfoTv = new TextView(this);
         replyInfoTv.setTextColor(ThemeManager.textColor(this));
         replyInfoTv.setTextSize(13);
-        TextView cancelReply = new TextView(this);
-        cancelReply.setText("✕");
-        cancelReply.setTextColor(0xFFFF4444);
-        cancelReply.setTextSize(16);
+        MetroGlyphView cancelReply = new MetroGlyphView(this, MetroGlyphView.Glyph.CLOSE, 0xFFFF4444, 1.8f);
+        int crSz = ThemeManager.dp(this, 22);
         cancelReply.setOnClickListener(v -> cancelReplyOrEdit());
         replyBar.addView(replyInfoTv, new LinearLayout.LayoutParams(0, -2, 1f));
-        replyBar.addView(cancelReply);
+        replyBar.addView(cancelReply, new LinearLayout.LayoutParams(crSz, crSz));
         mentionPopup = new LinearLayout(this);
         mentionPopup.setOrientation(LinearLayout.VERTICAL);
         mentionPopup.setBackgroundColor(ThemeManager.barColor(this));
@@ -1016,10 +1095,12 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
         searchNavBar.addView(searchCountTv, new LinearLayout.LayoutParams(0, -2, 1f));
         TextView bPrev = makeSmallNavBtn("▲", v -> stepSearch(-1));
         TextView bNext = makeSmallNavBtn("▼", v -> stepSearch(1));
-        TextView bExit = makeSmallNavBtn("✕", v -> exitSearchMode());
+        MetroGlyphView bExit = new MetroGlyphView(this, MetroGlyphView.Glyph.CLOSE, ThemeManager.textColor(this), 1.8f);
+        int exSz = ThemeManager.dp(this, 24);
+        bExit.setOnClickListener(v -> exitSearchMode());
         searchNavBar.addView(bPrev);
         searchNavBar.addView(bNext);
-        searchNavBar.addView(bExit);
+        searchNavBar.addView(bExit, new LinearLayout.LayoutParams(exSz, exSz));
         bottomDock.addView(searchNavBar, 0, new LinearLayout.LayoutParams(-1, -2));
 
         // Встроенная галерея ПОД строкой ввода (вертикальный скролл всех фото/видео + мультивыбор + ✓)
@@ -1146,10 +1227,7 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
                             if (isV) {
                                 b = android.media.ThumbnailUtils.createVideoThumbnail(p, android.provider.MediaStore.Images.Thumbnails.MINI_KIND);
                             } else {
-                                android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
-                                o.inSampleSize = 4;
-                                o.inPreferredConfig = android.graphics.Bitmap.Config.RGB_565;
-                                b = android.graphics.BitmapFactory.decodeFile(p, o);
+                                b = GalleryPickerActivity.decodeOrientedThumb(p, 4);
                             }
                         } catch (Exception ignored) {}
                         if (b != null) {
@@ -1174,14 +1252,13 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
             inlineGalDoneBtn.setVisibility(galSelectedIdx.isEmpty() ? View.GONE : View.VISIBLE);
             inlineGalAdapter.notifyDataSetChanged();
         });
-        galFrame.addView(inlineGalGrid, new android.widget.FrameLayout.LayoutParams(-1, ThemeManager.dp(this, 260)));
+        galFrame.addView(inlineGalGrid, new android.widget.FrameLayout.LayoutParams(-1, -1));
 
-        inlineGalDoneBtn = new TextView(this);
-        inlineGalDoneBtn.setText("✓");
-        inlineGalDoneBtn.setTextSize(22);
-        inlineGalDoneBtn.setTextColor(0xFFFFFFFF);
-        inlineGalDoneBtn.setGravity(Gravity.CENTER);
+        inlineGalDoneBtn = new android.widget.FrameLayout(this);
         inlineGalDoneBtn.setBackgroundColor(ThemeManager.getAccentColor(this));
+        MetroGlyphView igChk = new MetroGlyphView(this, MetroGlyphView.Glyph.CHECK, 0xFFFFFFFF, 2.3f);
+        int igcSz = ThemeManager.dp(this, 24);
+        inlineGalDoneBtn.addView(igChk, new android.widget.FrameLayout.LayoutParams(igcSz, igcSz, Gravity.CENTER));
         inlineGalDoneBtn.setVisibility(View.GONE);
         inlineGalDoneBtn.setOnClickListener(v -> openSelectedPreview());
         int gdSz = ThemeManager.dp(this, 48);
@@ -1189,8 +1266,8 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
         gdlp.setMargins(0, 0, ThemeManager.dp(this, 12), ThemeManager.dp(this, 12));
         galFrame.addView(inlineGalDoneBtn, gdlp);
 
-        attachMenu.addView(galFrame);
-        bottomDock.addView(attachMenu, new LinearLayout.LayoutParams(-1, -2));
+        attachMenu.addView(galFrame, new LinearLayout.LayoutParams(-1, 0, 1f));
+        bottomDock.addView(attachMenu, new LinearLayout.LayoutParams(-1, lastKeyboardHeight));
 
         // Панель смайлов и стикеров
         emojiPanel = new LinearLayout(this);
@@ -1232,13 +1309,89 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
         ecScroll.addView(emojiCatRow);
         emojiGridBox.addView(ecScroll);
 
-        emojiScroll = new android.widget.ScrollView(this);
-        emojiItemsBox = new LinearLayout(this);
-        emojiItemsBox.setOrientation(LinearLayout.VERTICAL);
-        emojiScroll.addView(emojiItemsBox);
-        emojiGridBox.addView(emojiScroll, new LinearLayout.LayoutParams(-1, ThemeManager.dp(this, 175)));
+        emojiStatusTv = new TextView(this);
+        emojiStatusTv.setTextSize(13);
+        emojiStatusTv.setTextColor(ThemeManager.subTextColor(this));
+        emojiStatusTv.setGravity(Gravity.CENTER);
+        emojiStatusTv.setPadding(0, ThemeManager.dp(this, 16), 0, ThemeManager.dp(this, 8));
+        emojiStatusTv.setVisibility(View.GONE);
+        emojiGridBox.addView(emojiStatusTv);
+
+        boolean tabMode = ThemeManager.isTablet(this);
+        int emCols = isEmbedded ? 11 : (tabMode ? 10 : 7);
+        emojiGridView = new android.widget.GridView(this);
+        emojiGridView.setNumColumns(emCols);
+        emojiGridView.setStretchMode(android.widget.GridView.STRETCH_COLUMN_WIDTH);
+        emojiGridView.setHorizontalSpacing(ThemeManager.dp(this, 2));
+        emojiGridView.setVerticalSpacing(ThemeManager.dp(this, 2));
+        emojiGridView.setCacheColorHint(Color.TRANSPARENT);
+        emojiGridView.setSelector(android.R.color.transparent);
+        final int emCellSz = ThemeManager.dp(this, tabMode ? 34 : 38);
+        emojiGridAdapter = new android.widget.BaseAdapter() {
+            @Override public int getCount() { return emojiAdapterData.size(); }
+            @Override public Object getItem(int pos) { return emojiAdapterData.get(pos); }
+            @Override public long getItemId(int pos) { return pos; }
+            @Override public View getView(int pos, View cv, ViewGroup parent) {
+                ImageView iv = (cv instanceof ImageView) ? (ImageView) cv : new ImageView(ChatActivity.this);
+                if (cv == null) {
+                    iv.setLayoutParams(new android.widget.AbsListView.LayoutParams(-1, emCellSz));
+                    iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                    int pad = ThemeManager.dp(ChatActivity.this, 4);
+                    iv.setPadding(pad, pad, pad, pad);
+                }
+                JSONObject it = emojiAdapterData.get(pos);
+                final String th = it.optString("thumb", "");
+                final boolean isTgs = it.optBoolean("tgs", false);
+                if (!th.equals(iv.getTag())) {
+                    iv.setImageBitmap(null);
+                    iv.setTag(th);
+                }
+                if (!th.isEmpty()) {
+                    if (isTgs) {
+                        android.graphics.Bitmap cached = com.metrogram.app.util.DiskCacheManager.get(ChatActivity.this).getMem("tgs_frame_" + th);
+                        if (cached != null) {
+                            iv.setImageBitmap(cached);
+                        } else {
+                            ApiClient.downloadToCache(ChatActivity.this, th, ".tgs", f -> {
+                                if (f == null || !f.exists()) return;
+                                TGS_POOL.execute(() -> {
+                                    try (java.util.zip.GZIPInputStream gz = new java.util.zip.GZIPInputStream(new java.io.FileInputStream(f))) {
+                                        com.airbnb.lottie.LottieResult<com.airbnb.lottie.LottieComposition> lr =
+                                            com.airbnb.lottie.LottieCompositionFactory.fromJsonInputStreamSync(gz, th);
+                                        if (lr != null && lr.getValue() != null) {
+                                            com.airbnb.lottie.LottieDrawable ld = new com.airbnb.lottie.LottieDrawable();
+                                            ld.setComposition(lr.getValue());
+                                            int sz = 96;
+                                            ld.setBounds(0, 0, sz, sz);
+                                            android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(sz, sz, android.graphics.Bitmap.Config.ARGB_8888);
+                                            android.graphics.Canvas c = new android.graphics.Canvas(bmp);
+                                            ld.draw(c);
+                                            com.metrogram.app.util.DiskCacheManager.get(ChatActivity.this).putMem("tgs_frame_" + th, bmp);
+                                            runOnUiThread(() -> { if (th.equals(iv.getTag())) iv.setImageBitmap(bmp); });
+                                        }
+                                    } catch (Throwable ignored) {}
+                                });
+                            });
+                        }
+                    } else {
+                        ApiClient.loadImage(ChatActivity.this, th, true, bmp -> {
+                            if (bmp != null && th.equals(iv.getTag())) iv.setImageBitmap(bmp);
+                        });
+                    }
+                }
+                return iv;
+            }
+        };
+        emojiGridView.setAdapter(emojiGridAdapter);
+        emojiGridView.setOnItemClickListener((parent, view, pos, id) -> {
+            if (pos >= 0 && pos < emojiAdapterData.size()) {
+                String em = emojiAdapterData.get(pos).optString("emoji", "");
+                if (!em.isEmpty()) msgInput.append(em);
+            }
+        });
+        emojiGridBox.addView(emojiGridView, new LinearLayout.LayoutParams(-1, 0, 1f));
         initEmojiCategories();
-        emojiPanel.addView(emojiGridBox);
+        emojiPanel.addView(emojiGridBox, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         stickerGridBox = new LinearLayout(this);
         stickerGridBox.setOrientation(LinearLayout.VERTICAL);
@@ -1251,14 +1404,88 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
         scScroll.addView(stickerCatRow);
         stickerGridBox.addView(scScroll);
 
-        android.widget.ScrollView stScroll = new android.widget.ScrollView(this);
-        stickerItemsBox = new LinearLayout(this);
-        stickerItemsBox.setOrientation(LinearLayout.VERTICAL);
-        stScroll.addView(stickerItemsBox);
-        stickerGridBox.addView(stScroll, new LinearLayout.LayoutParams(-1, ThemeManager.dp(this, 175)));
-        emojiPanel.addView(stickerGridBox);
+        stickerStatusTv = new TextView(this);
+        stickerStatusTv.setTextSize(13);
+        stickerStatusTv.setTextColor(ThemeManager.subTextColor(this));
+        stickerStatusTv.setGravity(Gravity.CENTER);
+        stickerStatusTv.setPadding(0, ThemeManager.dp(this, 16), 0, ThemeManager.dp(this, 8));
+        stickerStatusTv.setVisibility(View.GONE);
+        stickerGridBox.addView(stickerStatusTv);
 
-        bottomDock.addView(emojiPanel, new LinearLayout.LayoutParams(-1, -2));
+        int stCols = isEmbedded ? 7 : (tabMode ? 6 : 4);
+        stickerGridView = new android.widget.GridView(this);
+        stickerGridView.setNumColumns(stCols);
+        stickerGridView.setStretchMode(android.widget.GridView.STRETCH_COLUMN_WIDTH);
+        stickerGridView.setHorizontalSpacing(ThemeManager.dp(this, 3));
+        stickerGridView.setVerticalSpacing(ThemeManager.dp(this, 3));
+        stickerGridView.setCacheColorHint(Color.TRANSPARENT);
+        stickerGridView.setSelector(android.R.color.transparent);
+        final int stCellSz = ThemeManager.dp(this, tabMode ? 58 : 68);
+        stickerGridAdapter = new android.widget.BaseAdapter() {
+            @Override public int getCount() { return stickerAdapterData.size(); }
+            @Override public Object getItem(int pos) { return stickerAdapterData.get(pos); }
+            @Override public long getItemId(int pos) { return pos; }
+            @Override public View getView(int pos, View cv, ViewGroup parent) {
+                ImageView siv = (cv instanceof ImageView) ? (ImageView) cv : new ImageView(ChatActivity.this);
+                if (cv == null) {
+                    siv.setLayoutParams(new android.widget.AbsListView.LayoutParams(-1, stCellSz));
+                    siv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                    int pad = ThemeManager.dp(ChatActivity.this, 3);
+                    siv.setPadding(pad, pad, pad, pad);
+                }
+                String[] pair = stickerAdapterData.get(pos);
+                final String thumbUrl = pair[0];
+                if (!thumbUrl.equals(siv.getTag())) {
+                    siv.setImageBitmap(null);
+                    siv.setTag(thumbUrl);
+                }
+                ApiClient.loadImage(ChatActivity.this, thumbUrl, true, bmp -> {
+                    if (bmp != null && thumbUrl.equals(siv.getTag())) siv.setImageBitmap(bmp);
+                });
+                return siv;
+            }
+        };
+        stickerGridView.setAdapter(stickerGridAdapter);
+        stickerGridView.setOnItemClickListener((parent, view, pos, id) -> {
+            if (stickerDragPreview || pos < 0 || pos >= stickerAdapterData.size()) return;
+            String docId = stickerAdapterData.get(pos)[1];
+            hideEmojiPanel();
+            ApiClient.getJson(this, "/send_sticker?id=" + ApiClient.enc(chatId) + "&thread_id=" + ApiClient.enc(activeThreadId) + "&doc_id=" + ApiClient.enc(docId),
+                (sc, sj, se) -> fetchMessages(true));
+        });
+        stickerGridView.setOnItemLongClickListener((parent, view, pos, id) -> {
+            if (pos < 0 || pos >= stickerAdapterData.size()) return false;
+            view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+            stickerDragPreview = true;
+            stickerGridView.requestDisallowInterceptTouchEvent(true);
+            showStickerPreviewAt(stickerAdapterData.get(pos)[0]);
+            return true;
+        });
+        stickerGridView.setOnTouchListener((v, ev) -> {
+            if (!stickerDragPreview) return false;
+            int act = ev.getActionMasked();
+            if (act == MotionEvent.ACTION_MOVE) {
+                int pIdx = stickerGridView.pointToPosition((int) ev.getX(), (int) ev.getY());
+                if (pIdx >= 0 && pIdx < stickerAdapterData.size()) {
+                    showStickerPreviewAt(stickerAdapterData.get(pIdx)[0]);
+                }
+                return true;
+            } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                hideStickerPreview();
+                return true;
+            }
+            return false;
+        });
+        stickerGridBox.addView(stickerGridView, new LinearLayout.LayoutParams(-1, 0, 1f));
+        emojiPanel.addView(stickerGridBox, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        bottomDock.addView(emojiPanel, new LinearLayout.LayoutParams(-1, lastKeyboardHeight));
+
+        stickerPackSheet = new LinearLayout(this);
+        stickerPackSheet.setOrientation(LinearLayout.VERTICAL);
+        stickerPackSheet.setVisibility(View.GONE);
+        if (android.os.Build.VERSION.SDK_INT >= 21) stickerPackSheet.setElevation(ThemeManager.dp(this, 8));
+        bottomDock.addView(stickerPackSheet, new LinearLayout.LayoutParams(-1, -2));
 
         // 5. Лента сообщений ListView
         listView = new ListView(this);
@@ -1381,11 +1608,22 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
         vnoLp.addRule(RelativeLayout.ABOVE, bottomDock.getId());
         root.addView(videoNoteOverlay, vnoLp);
 
+        stickerPreviewOverlay = new android.widget.FrameLayout(this);
+        stickerPreviewOverlay.setBackgroundColor(0xDD111111);
+        stickerPreviewOverlay.setVisibility(View.GONE);
+        int spSz = ThemeManager.dp(this, 190);
+        stickerPreviewImg = new ImageView(this);
+        stickerPreviewImg.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        stickerPreviewOverlay.addView(stickerPreviewImg, new android.widget.FrameLayout.LayoutParams(spSz, spSz, Gravity.CENTER));
+        RelativeLayout.LayoutParams splp = new RelativeLayout.LayoutParams(ThemeManager.dp(this, 220), ThemeManager.dp(this, 220));
+        splp.addRule(RelativeLayout.CENTER_IN_PARENT);
+        root.addView(stickerPreviewOverlay, splp);
+
         chatLoader = new Win10DotsLoaderView(this);
         RelativeLayout.LayoutParams cldlp = new RelativeLayout.LayoutParams(ThemeManager.dp(this, 36), ThemeManager.dp(this, 36));
         cldlp.addRule(RelativeLayout.CENTER_IN_PARENT);
         root.addView(chatLoader, cldlp);
-        setContentView(wrapWithSwipeBackdrop(root));
+        setContentView(isEmbedded ? root : wrapWithSwipeBackdrop(root));
     }
 
     private TextView makeSmallNavBtn(String t, View.OnClickListener l) {
@@ -1445,6 +1683,43 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
         startActivityForResult(Intent.createChooser(it, "Выбрать"), REQ_PICK_MEDIA);
     }
 
+    private void attachKeyboardHeightWatcher() {
+        final View decor = getWindow() != null ? getWindow().getDecorView() : null;
+        if (decor == null) return;
+        decor.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+            android.graphics.Rect r = new android.graphics.Rect();
+            decor.getWindowVisibleDisplayFrame(r);
+            int rootH = decor.getHeight();
+            int diff = rootH - r.bottom;
+            if (rootH > 0 && diff > rootH * 0.15f && diff != lastKeyboardHeight) {
+                lastKeyboardHeight = diff;
+                getSharedPreferences("metrogram_prefs", MODE_PRIVATE).edit().putInt("kb_height", diff).apply();
+                applyPanelHeights();
+            }
+        });
+    }
+
+    private void applyPanelHeights() {
+        if (emojiPanel != null && emojiPanel.getLayoutParams() != null) {
+            emojiPanel.getLayoutParams().height = lastKeyboardHeight;
+            emojiPanel.requestLayout();
+        }
+        if (attachMenu != null && attachMenu.getLayoutParams() != null) {
+            attachMenu.getLayoutParams().height = lastKeyboardHeight;
+            attachMenu.requestLayout();
+        }
+    }
+
+    private void setSoftInputAdjustNothing(boolean nothing) {
+        try {
+            if (getWindow() != null) {
+                getWindow().setSoftInputMode(nothing
+                    ? android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+                    : android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            }
+        } catch (Exception ignored) {}
+    }
+
     private void runAfterKeyboardHidden(final Runnable action) {
         final View decor = getWindow() != null ? getWindow().getDecorView() : null;
         if (decor == null) { action.run(); return; }
@@ -1452,10 +1727,15 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
         decor.getWindowVisibleDisplayFrame(r);
         int rootH = decor.getHeight();
         if (rootH <= 0 || (rootH - r.bottom) <= rootH * 0.12f) {
+            setSoftInputAdjustNothing(false);
             action.run();
             return;
         }
+        setSoftInputAdjustNothing(true);
+        action.run();
         hideKeyboard();
+        handler.postDelayed(() -> setSoftInputAdjustNothing(false), 260);
+        if (true) return;
         final boolean[] done = new boolean[]{false};
         final android.view.ViewTreeObserver.OnGlobalLayoutListener[] ref = new android.view.ViewTreeObserver.OnGlobalLayoutListener[1];
         final Runnable fallback = () -> {
@@ -1549,9 +1829,11 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
         }
         Intent it = new Intent(this, GalleryPickerActivity.class);
         it.putExtra("cid", chatId);
+        it.putExtra("thread_id", activeThreadId);
+        if (replyToId > 0) it.putExtra("reply_to_id", replyToId);
         it.putStringArrayListExtra("pre_paths", paths);
         it.putExtra("pre_videos", vids);
-        startActivityForResult(it, REQ_GALLERY_PICK);
+        (getParent() != null ? getParent() : this).startActivityForResult(it, REQ_GALLERY_PICK);
     }
 
     private void uploadLocalFile(final String filePath, final String kind) {
@@ -1566,8 +1848,16 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
                 fis.close();
                 String ep = "video".equals(kind) ? "/upload_video" : "/upload_photo";
                 String fld = "video".equals(kind) ? "video" : "photo";
-                ApiClient.uploadBytes(this, ep + "?id=" + ApiClient.enc(chatId) + "&thread_id=" + ApiClient.enc(activeThreadId), fld, f.getName(), bos.toByteArray(),
-                    (c, j, e) -> fetchMessages(true));
+                final long rId = replyToId;
+                ApiClient.uploadBytes(this, ep + "?id=" + ApiClient.enc(chatId) + "&thread_id=" + ApiClient.enc(activeThreadId)
+                    + (rId > 0 ? ("&reply_to_id=" + rId) : ""), fld, f.getName(), bos.toByteArray(),
+                    (c, j, e) -> {
+                        if (rId > 0 && replyToId == rId) {
+                            replyToId = 0;
+                            if (replyBar != null) replyBar.setVisibility(View.GONE);
+                        }
+                        fetchMessages(true);
+                    });
             } catch (Exception ignored) {}
         }).start();
     }
@@ -1632,183 +1922,384 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
     }
 
     private void initEmojiCategories() {
-        final String[][] cats = {
-            {"😀", "😀😃😄😁😆😅😂🤣😊😇🙂🙃😉😌😍🥰😘😗😙😚😋😛😝😜🤪🤨🧐🤓😎🤩🥳😏😒😞😔😟😕🙁☹️😣😖😫😩🥺😢😭😤😠😡🤬🤯😳🥵🥶😱😨😰😥😓🤗🤔🤭🤫🤥😶😐😑😬🙄😯😦😧😮😲🥱😴🤤😪😵🤐🥴🤢🤮🤧😷🤒🤕"},
-            {"👍", "👍👎👊✊🤛🤜🤞✌️🤟🤘👌🤏👈👉👆👇☝️✋🤚🖐🖖👋🤙💪🙏✍️💅🤳👏🙌👐🤲🤝"},
-            {"❤️", "❤️🧡💛💚💙💜🖤🤍🤎💔❣️💕💞💓💗💖💘💝💟"},
-            {"🐱", "🐶🐱🐭🐹🐰🦊🐻🐼🐨🐯🦁🐮🐷🐸🐵🙈🙉🙊🐒🐔🐧🐦🐤🦆🦅🦉🦇🐺🐗🐴🦄🐝🐛🦋🐌🐞🐜🦟🐢🐍🦎🦖🦕🐙🦑🦐🦀🐡🐠🐟🐬🐳🐋🦈🐊"},
-            {"🍕", "🍏🍎🍐🍊🍋🍌🍉🍇🍓🍈🍒🍑🥭🍍🥥🥝🍅🍆🥑🥦🥬🥒🌶🌽🥕🧄🧅🥔🍠🥐🥯🍞🥖🥨🧀🥚🍳🧈🥞🧇🥓🥩🍗🍖🦴🌭🍔🍟🍕🥪🥙🧆🌮🌯🥗🥘🥫🍝🍜🍲🍛🍣🍱🥟🍤🍙🍚🍘🍥🥠🥮🍢🍡🍧🍨🍦🥧🧁🍰🎂🍮🍭🍬🍫🍿🍩🍪"},
-            {"🔥", "🔥✨⭐🌟💫⚡💥❄️💧🌊🎉🎊🎈🎁🏆🥇🎯🎮🎧🎵🎶🚀✈️🚗📱💻⌚💎💰🔔✅❌⚠️💯"}
-        };
-        for (int c = 0; c < cats.length; c++) {
-            final int idx = c;
-            TextView tab = new TextView(this);
-            tab.setText(cats[c][0]);
-            tab.setTextSize(19);
-            tab.setPadding(ThemeManager.dp(this, 10), ThemeManager.dp(this, 4), ThemeManager.dp(this, 10), ThemeManager.dp(this, 6));
-            tab.setOnClickListener(v -> showEmojiCategory(cats, idx));
-            emojiCatRow.addView(tab);
+        emojiCatRow.removeAllViews();
+        emojiAdapterData.clear();
+        if (emojiGridAdapter != null) emojiGridAdapter.notifyDataSetChanged();
+        if (emojiStatusTv != null) {
+            emojiStatusTv.setText("Загрузка эмодзи Telegram...");
+            emojiStatusTv.setVisibility(View.VISIBLE);
         }
-        TextView bsBtn = new TextView(this);
-        bsBtn.setText("⌫");
-        bsBtn.setTextSize(19);
-        bsBtn.setTextColor(ThemeManager.textColor(this));
-        bsBtn.setPadding(ThemeManager.dp(this, 14), ThemeManager.dp(this, 4), ThemeManager.dp(this, 14), ThemeManager.dp(this, 6));
-        bsBtn.setOnClickListener(v -> {
-            String cur = msgInput.getText().toString();
-            if (!cur.isEmpty()) {
-                int cp = Character.codePointBefore(cur, cur.length());
-                int cnt = Character.charCount(cp);
-                msgInput.setText(cur.substring(0, cur.length() - cnt));
-                msgInput.setSelection(msgInput.getText().length());
+
+        ApiClient.getJson(this, "/get_emoji_packs", (code, json, err) -> {
+            emojiCatRow.removeAllViews();
+            if (emojiStatusTv != null) emojiStatusTv.setVisibility(View.GONE);
+            JSONArray packs = (code == 200 && json != null) ? json.optJSONArray("packs") : null;
+            if (packs == null || packs.length() == 0) {
+                if (emojiStatusTv != null) {
+                    emojiStatusTv.setText("Нет доступных эмодзи с сервера");
+                    emojiStatusTv.setVisibility(View.VISIBLE);
+                }
+                return;
             }
+            for (int c = 0; c < packs.length(); c++) {
+                final int idx = c;
+                final JSONObject pk = packs.optJSONObject(c);
+                if (pk == null) continue;
+                String th = pk.optString("thumb", "");
+                ImageView tab = new ImageView(this);
+                tab.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                int tSz = ThemeManager.dp(this, 28);
+                LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(tSz + ThemeManager.dp(this, 10), tSz + ThemeManager.dp(this, 6));
+                tab.setPadding(ThemeManager.dp(this, 5), ThemeManager.dp(this, 3), ThemeManager.dp(this, 5), ThemeManager.dp(this, 3));
+                if (!th.isEmpty()) {
+                    ApiClient.loadImage(this, th, true, bmp -> { if (bmp != null) tab.setImageBitmap(bmp); });
+                }
+                tab.setOnClickListener(v -> showTelegramEmojiPack(packs, idx));
+                emojiCatRow.addView(tab, tlp);
+            }
+            MetroGlyphView bsBtn = new MetroGlyphView(this, MetroGlyphView.Glyph.BACKSPACE, ThemeManager.textColor(this), 1.7f);
+            int bsW = ThemeManager.dp(this, 36);
+            int bsH = ThemeManager.dp(this, 30);
+            bsBtn.setLayoutParams(new LinearLayout.LayoutParams(bsW, bsH));
+            bsBtn.setOnClickListener(v -> {
+                String cur = msgInput.getText().toString();
+                if (!cur.isEmpty()) {
+                    int cp = Character.codePointBefore(cur, cur.length());
+                    int cnt = Character.charCount(cp);
+                    msgInput.setText(cur.substring(0, cur.length() - cnt));
+                    msgInput.setSelection(msgInput.getText().length());
+                }
+            });
+            emojiCatRow.addView(bsBtn);
+            showTelegramEmojiPack(packs, 0);
         });
-        emojiCatRow.addView(bsBtn);
-        showEmojiCategory(cats, 0);
     }
 
-    private void showEmojiCategory(String[][] cats, int idx) {
-        for (int i = 0; i < emojiCatRow.getChildCount(); i++) {
+    private void showTelegramEmojiPack(JSONArray packs, int idx) {
+        for (int i = 0; i < emojiCatRow.getChildCount() - 1; i++) {
             emojiCatRow.getChildAt(i).setBackgroundColor(i == idx ? ThemeManager.getAccentColor(this) : 0x00000000);
         }
-        emojiItemsBox.removeAllViews();
-        String str = cats[idx][1];
-        java.util.List<String> list = new java.util.ArrayList<>();
-        int i = 0;
-        while (i < str.length()) {
-            int cp = str.codePointAt(i);
-            int len = Character.charCount(cp);
-            if (i + len < str.length()) {
-                int next = str.codePointAt(i + len);
-                if (next == 0xFE0F || next == 0x200D) {
-                    len += Character.charCount(next);
-                    if (next == 0x200D && i + len < str.length()) {
-                        len += Character.charCount(str.codePointAt(i + len));
-                    }
-                }
-            }
-            list.add(str.substring(i, i + len));
-            i += len;
+        JSONObject pk = packs.optJSONObject(idx);
+        if (pk == null) return;
+        JSONArray items = pk.optJSONArray("items");
+        if (items != null && items.length() > 0) {
+            renderTelegramEmojiItems(items);
+            return;
         }
-        LinearLayout row = null;
-        for (int k = 0; k < list.size(); k++) {
-            if (k % 8 == 0) {
-                row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                emojiItemsBox.addView(row);
-            }
-            final String em = list.get(k);
-            TextView etv = new TextView(this);
-            etv.setText(em);
-            etv.setTextSize(22);
-            etv.setGravity(Gravity.CENTER);
-            etv.setPadding(0, ThemeManager.dp(this, 5), 0, ThemeManager.dp(this, 5));
-            etv.setOnClickListener(v -> msgInput.append(em));
-            row.addView(etv, new LinearLayout.LayoutParams(0, -2, 1f));
+        emojiAdapterData.clear();
+        if (emojiGridAdapter != null) emojiGridAdapter.notifyDataSetChanged();
+        if (emojiStatusTv != null) {
+            emojiStatusTv.setText("Загрузка...");
+            emojiStatusTv.setVisibility(View.VISIBLE);
         }
-        if (emojiScroll != null) emojiScroll.scrollTo(0, 0);
+        final String pid = pk.optString("id", "");
+        ApiClient.getJson(this, "/get_emoji_pack_items?id=" + ApiClient.enc(pid), (c, j, e) -> {
+            if (emojiStatusTv != null) emojiStatusTv.setVisibility(View.GONE);
+            if (c == 200 && j != null) {
+                JSONArray arr = j.optJSONArray("items");
+                try { pk.put("items", arr); } catch (Exception ignored) {}
+                if (arr != null) renderTelegramEmojiItems(arr);
+            }
+        });
+    }
+
+    private void renderTelegramEmojiItems(JSONArray items) {
+        if (emojiStatusTv != null) emojiStatusTv.setVisibility(View.GONE);
+        emojiAdapterData.clear();
+        for (int k = 0; k < items.length(); k++) {
+            JSONObject it = items.optJSONObject(k);
+            if (it != null) emojiAdapterData.add(it);
+        }
+        if (emojiGridAdapter != null) emojiGridAdapter.notifyDataSetChanged();
+        if (emojiGridView != null) emojiGridView.setSelection(0);
     }
 
     private void loadStickersDrawer() {
-        stickerItemsBox.removeAllViews();
-        Win10DotsLoaderView ld = new Win10DotsLoaderView(this);
-        LinearLayout.LayoutParams sldp = new LinearLayout.LayoutParams(ThemeManager.dp(this, 32), ThemeManager.dp(this, 32));
-        sldp.gravity = Gravity.CENTER_HORIZONTAL;
-        sldp.topMargin = ThemeManager.dp(this, 24);
-        stickerItemsBox.addView(ld, sldp);
+        stickerAdapterData.clear();
+        if (stickerGridAdapter != null) stickerGridAdapter.notifyDataSetChanged();
+        if (stickerStatusTv != null) {
+            stickerStatusTv.setText("Загрузка стикеров...");
+            stickerStatusTv.setVisibility(View.VISIBLE);
+        }
         ApiClient.getJson(this, "/get_stickers", (c, j, e) -> {
-            stickerItemsBox.removeAllViews();
+            if (stickerStatusTv != null) stickerStatusTv.setVisibility(View.GONE);
             stickerCatRow.removeAllViews();
             final JSONArray packs = (c == 200 && j != null) ? j.optJSONArray("items") : null;
             if (packs == null || packs.length() == 0) {
-                TextView emp = new TextView(this);
-                emp.setText("Стикеры не найдены");
-                emp.setTextColor(ThemeManager.subTextColor(this));
-                stickerItemsBox.addView(emp);
+                if (stickerStatusTv != null) {
+                    stickerStatusTv.setText("Стикеры не найдены");
+                    stickerStatusTv.setVisibility(View.VISIBLE);
+                }
                 return;
             }
-            for (int p = 0; p < packs.length(); p++) {
-                final int pIdx = p;
-                final JSONObject pk = packs.optJSONObject(p);
+            for (int i = 0; i < packs.length(); i++) {
+                final int idx = i;
+                JSONObject pk = packs.optJSONObject(i);
                 if (pk == null) continue;
-                TextView catTv = new TextView(this);
-                catTv.setText(pk.optString("title", "Пак"));
-                catTv.setTextSize(13);
-                catTv.setSingleLine(true);
-                catTv.setTextColor(ThemeManager.textColor(this));
-                catTv.setPadding(ThemeManager.dp(this, 10), ThemeManager.dp(this, 5), ThemeManager.dp(this, 10), ThemeManager.dp(this, 5));
-                catTv.setOnClickListener(v -> showStickerPack(packs, pIdx));
-                stickerCatRow.addView(catTv);
+                String th = pk.optString("thumb", "");
+                ImageView tab = new ImageView(this);
+                tab.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                int tSz = ThemeManager.dp(this, 30);
+                LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(tSz + ThemeManager.dp(this, 10), tSz + ThemeManager.dp(this, 6));
+                tab.setPadding(ThemeManager.dp(this, 5), ThemeManager.dp(this, 3), ThemeManager.dp(this, 5), ThemeManager.dp(this, 3));
+                if (!th.isEmpty()) {
+                    ApiClient.loadImage(this, "/sticker_pack_thumb?id=" + ApiClient.enc(th), true, bmp -> { if (bmp != null) tab.setImageBitmap(bmp); });
+                }
+                tab.setOnClickListener(v -> showStickerSet(packs, idx));
+                stickerCatRow.addView(tab, tlp);
             }
-            showStickerPack(packs, 0);
+            showStickerSet(packs, 0);
         });
     }
 
-    private void showStickerPack(JSONArray packs, int idx) {
+    private void showStickerSet(JSONArray packs, int idx) {
         for (int i = 0; i < stickerCatRow.getChildCount(); i++) {
-            TextView tv = (TextView) stickerCatRow.getChildAt(i);
-            tv.setBackgroundColor(i == idx ? ThemeManager.getAccentColor(this) : 0x00000000);
-            tv.setTextColor(i == idx ? 0xFFFFFFFF : ThemeManager.textColor(this));
+            stickerCatRow.getChildAt(i).setBackgroundColor(i == idx ? ThemeManager.getAccentColor(this) : 0x00000000);
         }
-        stickerItemsBox.removeAllViews();
         JSONObject pk = packs.optJSONObject(idx);
         if (pk == null) return;
         JSONArray stIds = pk.optJSONArray("stickers");
         if (stIds != null && stIds.length() > 0) {
             renderStickerIds(stIds);
-        } else {
-            Win10DotsLoaderView ld = new Win10DotsLoaderView(this);
-            LinearLayout.LayoutParams sldp = new LinearLayout.LayoutParams(ThemeManager.dp(this, 32), ThemeManager.dp(this, 32));
-            sldp.gravity = Gravity.CENTER_HORIZONTAL;
-            sldp.topMargin = ThemeManager.dp(this, 24);
-            stickerItemsBox.addView(ld, sldp);
-            String packId = pk.optString("id", "");
-            ApiClient.getJson(this, "/get_sticker_pack?id=" + ApiClient.enc(packId), (c, j, e) -> {
-                stickerItemsBox.removeAllViews();
-                JSONArray loaded = (c == 200 && j != null) ? j.optJSONArray("stickers") : null;
-                if (loaded != null && loaded.length() > 0) {
-                    try { pk.put("stickers", loaded); } catch (Exception ignored) {}
-                    renderStickerIds(loaded);
-                } else {
-                    TextView emp = new TextView(this);
-                    emp.setText("Пак пуст");
-                    emp.setTextColor(ThemeManager.subTextColor(this));
-                    stickerItemsBox.addView(emp);
+            return;
+        }
+        stickerAdapterData.clear();
+        if (stickerGridAdapter != null) stickerGridAdapter.notifyDataSetChanged();
+        if (stickerStatusTv != null) {
+            stickerStatusTv.setText("Загрузка...");
+            stickerStatusTv.setVisibility(View.VISIBLE);
+        }
+        String sid = pk.optString("id", "");
+        ApiClient.getJson(this, "/get_sticker_set_info?id=" + ApiClient.enc(sid), (c, j, e) -> {
+            if (stickerStatusTv != null) stickerStatusTv.setVisibility(View.GONE);
+            if (c == 200 && j != null) {
+                JSONArray arr = j.optJSONArray("stickers");
+                try { pk.put("stickers", arr); } catch (Exception ignored) {}
+                if (arr != null && arr.length() > 0) {
+                    renderStickerIds(arr);
+                } else if (stickerStatusTv != null) {
+                    stickerStatusTv.setText("Набор пуст");
+                    stickerStatusTv.setVisibility(View.VISIBLE);
                 }
-            });
+            }
+        });
+    }
+
+    private String activePreviewThumbUrl = "";
+    private boolean stickerDragPreview = false;
+    private final java.util.List<ImageView> activeStickerCells = new java.util.ArrayList<>();
+
+    private void showStickerPreviewAt(String thumbUrl) {
+        if (stickerPreviewOverlay == null || stickerPreviewImg == null || thumbUrl == null) return;
+        if (thumbUrl.equals(activePreviewThumbUrl) && stickerPreviewOverlay.getVisibility() == View.VISIBLE) return;
+        activePreviewThumbUrl = thumbUrl;
+        if (stickerPreviewOverlay.getVisibility() != View.VISIBLE) {
+            stickerPreviewOverlay.setVisibility(View.VISIBLE);
+            stickerPreviewOverlay.setScaleX(0.75f);
+            stickerPreviewOverlay.setScaleY(0.75f);
+            stickerPreviewOverlay.setAlpha(0f);
+            stickerPreviewOverlay.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(120).start();
+        }
+        ApiClient.loadImage(this, thumbUrl, true, bmp -> {
+            if (bmp != null && thumbUrl.equals(activePreviewThumbUrl)) stickerPreviewImg.setImageBitmap(bmp);
+        });
+    }
+
+    private void hideStickerPreview() {
+        stickerDragPreview = false;
+        activePreviewThumbUrl = "";
+        if (stickerGridView != null) stickerGridView.requestDisallowInterceptTouchEvent(false);
+        if (msgSelectMode) {
+            exitMsgSelectMode();
+            return;
+        }
+        if (stickerPreviewOverlay != null && stickerPreviewOverlay.getVisibility() == View.VISIBLE) {
+            stickerPreviewOverlay.animate().alpha(0f).scaleX(0.85f).scaleY(0.85f).setDuration(110)
+                .withEndAction(() -> stickerPreviewOverlay.setVisibility(View.GONE)).start();
         }
     }
 
-    private void renderStickerIds(JSONArray stIds) {
-        LinearLayout row = null;
-        int cellSz = ThemeManager.dp(this, 68);
-        for (int s = 0; s < stIds.length(); s++) {
-            if (s % 4 == 0) {
-                row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                stickerItemsBox.addView(row);
-            }
-            String rawSt = stIds.optString(s);
-            String[] stParts = rawSt.split("\\|");
-            final String thumbId = stParts.length > 0 ? stParts[0] : rawSt;
-            final String docId = stParts.length > 1 ? stParts[1] : rawSt;
-            final String uniq = stParts.length > 2 ? stParts[2] : docId;
-            final String thumbUrl = "/sticker_pack_thumb?id=" + ApiClient.enc(thumbId) + "&u=" + ApiClient.enc(uniq);
-            ImageView siv = new ImageView(this);
-            siv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            siv.setTag(thumbUrl);
-            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, cellSz, 1f);
-            slp.setMargins(ThemeManager.dp(this, 3), ThemeManager.dp(this, 3), ThemeManager.dp(this, 3), ThemeManager.dp(this, 3));
-            ApiClient.loadImage(this, thumbUrl, true, bmp -> {
-                if (bmp != null && thumbUrl.equals(siv.getTag())) siv.setImageBitmap(bmp);
-            });
-            siv.setOnClickListener(v -> {
-                emojiPanel.setVisibility(View.GONE);
-                ApiClient.getJson(this, "/send_sticker?id=" + ApiClient.enc(chatId) + "&thread_id=" + ApiClient.enc(activeThreadId) + "&doc_id=" + ApiClient.enc(docId),
-                    (sc, sj, se) -> fetchMessages(true));
-            });
-            row.addView(siv, slp);
+    private void closeStickerSetSheet() {
+        if (stickerPackSheet == null || stickerPackSheet.getVisibility() != View.VISIBLE) return;
+        final float slideOut = ThemeManager.dp(this, 280);
+        stickerPackSheet.animate().cancel();
+        stickerPackSheet.animate().translationY(slideOut).alpha(0f).setDuration(160).withEndAction(() -> {
+            stickerPackSheet.setVisibility(View.GONE);
+            stickerPackSheet.setTranslationY(0f);
+            stickerPackSheet.setAlpha(1f);
+        }).start();
+        if (bottomBar != null) {
+            bottomBar.animate().cancel();
+            bottomBar.setVisibility(View.VISIBLE);
+            bottomBar.setTranslationY(ThemeManager.dp(this, 44));
+            bottomBar.setAlpha(0f);
+            bottomBar.animate().translationY(0f).alpha(1f).setDuration(180).start();
         }
+    }
+
+    public boolean handleEmbeddedBack() {
+        if (msgSelectMode) { exitMsgSelectMode(); return true; }
+        if (stickerPreviewOverlay != null && stickerPreviewOverlay.getVisibility() == View.VISIBLE) { hideStickerPreview(); return true; }
+        if (stickerPackSheet != null && stickerPackSheet.getVisibility() == View.VISIBLE) { closeStickerSetSheet(); return true; }
+        if (emojiPanel != null && emojiPanel.getVisibility() == View.VISIBLE) { hideEmojiPanel(); return true; }
+        if (attachMenu != null && attachMenu.getVisibility() == View.VISIBLE) { hideAttachMenu(); return true; }
+        if (isSearchMode) { exitSearchMode(); return true; }
+        return false;
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (stickerPreviewOverlay != null && stickerPreviewOverlay.getVisibility() == View.VISIBLE) {
+            hideStickerPreview();
+            return;
+        }
+        if (stickerPackSheet != null && stickerPackSheet.getVisibility() == View.VISIBLE) {
+            closeStickerSetSheet();
+            return;
+        }
+        if (emojiPanel != null && emojiPanel.getVisibility() == View.VISIBLE) {
+            hideEmojiPanel();
+            return;
+        }
+        if (attachMenu != null && attachMenu.getVisibility() == View.VISIBLE) {
+            hideAttachMenu();
+            return;
+        }
+        if (isSearchMode) {
+            exitSearchMode();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    private void openStickerSetDialog(final String setId) {
+        if (setId == null || setId.isEmpty() || stickerPackSheet == null) return;
+        hideKeyboard();
+        if (emojiPanel != null) emojiPanel.setVisibility(View.GONE);
+        if (attachMenu != null) attachMenu.setVisibility(View.GONE);
+        if (botKeyboardScroll != null) botKeyboardScroll.setVisibility(View.GONE);
+
+        stickerPackSheet.removeAllViews();
+        stickerPackSheet.setBackgroundColor(ThemeManager.barColor(this));
+        int p = ThemeManager.dp(this, 12);
+        stickerPackSheet.setPadding(p, p, p, p);
+
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+        topRow.setPadding(0, 0, 0, ThemeManager.dp(this, 8));
+
+        final TextView titleTv = new TextView(this);
+        titleTv.setText("Загрузка стикерпака...");
+        titleTv.setTextSize(17);
+        titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+        titleTv.setTextColor(ThemeManager.textColor(this));
+        topRow.addView(titleTv, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        MetroCircleButton closeBtn = new MetroCircleButton(this, MetroCircleButton.IconType.CLOSE);
+        closeBtn.setOnClickListener(v -> closeStickerSetSheet());
+        int cBtnSz = ThemeManager.dp(this, 28);
+        topRow.addView(closeBtn, new LinearLayout.LayoutParams(cBtnSz, cBtnSz));
+        stickerPackSheet.addView(topRow);
+
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        final LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.VERTICAL);
+        sv.addView(grid);
+        stickerPackSheet.addView(sv, new LinearLayout.LayoutParams(-1, ThemeManager.dp(this, 210)));
+
+        final TextView actionBtn = new TextView(this);
+        actionBtn.setTextSize(14);
+        actionBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        actionBtn.setGravity(Gravity.CENTER);
+        actionBtn.setPadding(ThemeManager.dp(this, 12), ThemeManager.dp(this, 10), ThemeManager.dp(this, 12), ThemeManager.dp(this, 10));
+        actionBtn.setVisibility(View.GONE);
+        LinearLayout.LayoutParams ablp = new LinearLayout.LayoutParams(-1, -2);
+        ablp.topMargin = ThemeManager.dp(this, 10);
+        stickerPackSheet.addView(actionBtn, ablp);
+
+        if (bottomBar != null && bottomBar.getVisibility() == View.VISIBLE) {
+            bottomBar.animate().cancel();
+            bottomBar.animate().translationY(ThemeManager.dp(this, 44)).alpha(0f).setDuration(120).withEndAction(() -> {
+                bottomBar.setVisibility(View.GONE);
+                bottomBar.setTranslationY(0f);
+                bottomBar.setAlpha(1f);
+            }).start();
+        }
+        stickerPackSheet.animate().cancel();
+        stickerPackSheet.setVisibility(View.VISIBLE);
+        stickerPackSheet.setTranslationY(ThemeManager.dp(this, 280));
+        stickerPackSheet.setAlpha(0f);
+        stickerPackSheet.animate().translationY(0f).alpha(1f).setDuration(220).start();
+
+        ApiClient.getJson(this, "/get_sticker_set_info?id=" + ApiClient.enc(setId), (c, j, e) -> {
+            if (c != 200 || j == null) { titleTv.setText("Не удалось загрузить"); return; }
+            titleTv.setText(j.optString("title", "Стикерпак"));
+            final boolean[] installed = new boolean[]{j.optBoolean("is_installed", false)};
+            actionBtn.setVisibility(View.VISIBLE);
+            Runnable syncBtn = () -> {
+                actionBtn.setText(installed[0] ? "Удалить стикерпак" : "Добавить стикерпак");
+                actionBtn.setTextColor(0xFFFFFFFF);
+                actionBtn.setBackgroundColor(installed[0] ? 0xFFCC3333 : ThemeManager.getAccentColor(this));
+            };
+            syncBtn.run();
+            actionBtn.setOnClickListener(v -> {
+                boolean next = !installed[0];
+                installed[0] = next;
+                syncBtn.run();
+                ApiClient.getJson(this, "/toggle_sticker_set?id=" + ApiClient.enc(setId) + "&install=" + (next ? "1" : "0"), (tc, tj, te) -> {
+                    stickerCatRow.removeAllViews();
+                    loadStickersDrawer();
+                });
+            });
+
+            JSONArray stIds = j.optJSONArray("stickers");
+            if (stIds != null) {
+                LinearLayout row = null;
+                int cSz = ThemeManager.dp(this, 62);
+                for (int s = 0; s < stIds.length(); s++) {
+                    if (s % 4 == 0) {
+                        row = new LinearLayout(this);
+                        row.setOrientation(LinearLayout.HORIZONTAL);
+                        grid.addView(row);
+                    }
+                    String rawSt = stIds.optString(s);
+                    String[] parts = rawSt.split("\\|");
+                    final String thumbId = parts.length > 0 ? parts[0] : rawSt;
+                    final String docId = parts.length > 1 ? parts[1] : rawSt;
+                    final String uniq = parts.length > 2 ? parts[2] : docId;
+                    String thumbUrl = "/sticker_pack_thumb?id=" + ApiClient.enc(thumbId) + "&u=" + ApiClient.enc(uniq);
+                    ImageView siv = new ImageView(this);
+                    siv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                    ApiClient.loadImage(this, thumbUrl, true, bmp -> { if (bmp != null) siv.setImageBitmap(bmp); });
+                    siv.setOnClickListener(v -> {
+                        closeStickerSetSheet();
+                        ApiClient.getJson(this, "/send_sticker?id=" + ApiClient.enc(chatId)
+                            + "&thread_id=" + ApiClient.enc(activeThreadId) + "&doc_id=" + ApiClient.enc(docId),
+                            (sc, sj, se) -> fetchMessages(true));
+                    });
+                    LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, cSz, 1f);
+                    slp.setMargins(ThemeManager.dp(this, 2), ThemeManager.dp(this, 2), ThemeManager.dp(this, 2), ThemeManager.dp(this, 2));
+                    row.addView(siv, slp);
+                }
+            }
+        });
+    }
+
+    private void renderStickerIds(JSONArray stIds) {
+        if (stickerStatusTv != null) stickerStatusTv.setVisibility(View.GONE);
+        stickerAdapterData.clear();
+        for (int sIdx = 0; sIdx < stIds.length(); sIdx++) {
+            String rawSt = stIds.optString(sIdx);
+            String[] stParts = rawSt.split("\\|");
+            String thumbId = stParts.length > 0 ? stParts[0] : rawSt;
+            String docId = stParts.length > 1 ? stParts[1] : rawSt;
+            String uniq = stParts.length > 2 ? stParts[2] : docId;
+            String thumbUrl = "/sticker_pack_thumb?id=" + ApiClient.enc(thumbId) + "&u=" + ApiClient.enc(uniq);
+            stickerAdapterData.add(new String[]{thumbUrl, docId});
+        }
+        if (stickerGridAdapter != null) stickerGridAdapter.notifyDataSetChanged();
+        if (stickerGridView != null) stickerGridView.setSelection(0);
     }
 
     private void preloadMembers() {
@@ -1838,6 +2329,73 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
 
     private Runnable inlineBotTask;
     private String lastInlineBotKey = "";
+    private final java.util.List<String[]> recentInlineBots = new java.util.ArrayList<>();
+    private boolean recentBotsLoaded = false;
+
+    private void preloadRecentInlineBots() {
+        if (recentBotsLoaded) return;
+        recentBotsLoaded = true;
+        loadLocalRecentBots();
+        ApiClient.getJson(this, "/recent_inline_bots", (c, j, e) -> {
+            if (c == 200 && j != null) {
+                org.json.JSONArray arr = j.optJSONArray("bots");
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        org.json.JSONObject bo = arr.optJSONObject(i);
+                        if (bo == null) continue;
+                        addRecentBotEntry(bo.optString("cid", ""), bo.optString("title", ""), bo.optString("username", ""), false);
+                    }
+                    saveLocalRecentBots();
+                }
+            }
+        });
+    }
+
+    private void loadLocalRecentBots() {
+        try {
+            String raw = getSharedPreferences("metrogram_cache", MODE_PRIVATE).getString("recent_inline_bots", "[]");
+            org.json.JSONArray arr = new org.json.JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                org.json.JSONObject o = arr.optJSONObject(i);
+                if (o != null) addRecentBotEntry(o.optString("cid", ""), o.optString("title", ""), o.optString("username", ""), false);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void saveLocalRecentBots() {
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray();
+            for (int i = 0; i < Math.min(20, recentInlineBots.size()); i++) {
+                String[] b = recentInlineBots.get(i);
+                org.json.JSONObject o = new org.json.JSONObject();
+                o.put("cid", b[0]); o.put("title", b[1]); o.put("username", b[2]);
+                arr.put(o);
+            }
+            getSharedPreferences("metrogram_cache", MODE_PRIVATE).edit().putString("recent_inline_bots", arr.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+
+    private void addRecentBotEntry(String cid, String title, String uname, boolean moveToTop) {
+        if (uname == null || uname.isEmpty()) return;
+        String low = uname.toLowerCase(java.util.Locale.US);
+        for (int i = 0; i < recentInlineBots.size(); i++) {
+            if (recentInlineBots.get(i)[2].equalsIgnoreCase(low)) {
+                if (moveToTop) {
+                    String[] ex = recentInlineBots.remove(i);
+                    recentInlineBots.add(0, ex);
+                    saveLocalRecentBots();
+                }
+                return;
+            }
+        }
+        String[] entry = new String[]{cid != null ? cid : "", (title != null && !title.isEmpty()) ? title : ("@" + uname), uname};
+        if (moveToTop) {
+            recentInlineBots.add(0, entry);
+            saveLocalRecentBots();
+        } else {
+            recentInlineBots.add(entry);
+        }
+    }
 
     private void queryInlineBotDebounced(final String botName, final String query) {
         final String key = botName.toLowerCase(java.util.Locale.US) + "|" + query;
@@ -1863,6 +2421,8 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
                     return;
                 }
                 final String qid = j.optString("query_id", "");
+                final String resBotId = j.optString("bot_id", "");
+                if (!qid.isEmpty()) addRecentBotEntry(resBotId, "@" + botName, botName, true);
                 JSONArray resArr = j.optJSONArray("results");
                 if (qid.isEmpty() || resArr == null || resArr.length() == 0) {
                     lastInlineBotKey = "";
@@ -2009,8 +2569,26 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
         }
         lastInlineBotKey = "";
         if (inlineBotTask != null) handler.removeCallbacks(inlineBotTask);
-        if (isSearchMode || (!"group".equals(chatType) && !"supergroup".equals(chatType))) {
+        if (isSearchMode) {
             mentionPopup.setVisibility(View.GONE);
+            return;
+        }
+        if (!recentBotsLoaded) preloadRecentInlineBots();
+        if (!"group".equals(chatType) && !"supergroup".equals(chatType)) {
+            int cursor = msgInput.getSelectionEnd();
+            if (cursor < 0 || cursor > fullText.length()) cursor = fullText.length();
+            String before = fullText.substring(0, cursor);
+            int atIdx = before.lastIndexOf('@');
+            if (atIdx < 0 || (atIdx > 0 && !Character.isWhitespace(before.charAt(atIdx - 1)))) {
+                mentionPopup.setVisibility(View.GONE);
+                return;
+            }
+            String q = before.substring(atIdx + 1);
+            if (q.contains(" ") || q.contains("\n")) {
+                mentionPopup.setVisibility(View.GONE);
+                return;
+            }
+            renderMentionMatches(q.toLowerCase(), atIdx, cursor);
             return;
         }
         int cursor = msgInput.getSelectionEnd();
@@ -2035,6 +2613,43 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
     private void renderMentionMatches(String q, final int atIdx, final int cursor) {
         mentionList.removeAllViews();
         int count = 0;
+        for (final String[] b : recentInlineBots) {
+            String bcid = b[0], btitle = b[1], buname = b[2];
+            if (!q.isEmpty() && !btitle.toLowerCase().contains(q) && !buname.toLowerCase().contains(q)) continue;
+            if (count > 0) {
+                View div = new View(this);
+                div.setBackgroundColor(ThemeManager.borderColor(this));
+                mentionList.addView(div, new LinearLayout.LayoutParams(-1, 1));
+            }
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(ThemeManager.dp(this, 10), ThemeManager.dp(this, 7), ThemeManager.dp(this, 10), ThemeManager.dp(this, 7));
+            ImageView av = new ImageView(this);
+            av.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            av.setBackgroundColor(ThemeManager.getAccentColor(this));
+            int sz = ThemeManager.dp(this, 30);
+            LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(sz, sz);
+            alp.rightMargin = ThemeManager.dp(this, 10);
+            if (!bcid.isEmpty()) ApiClient.loadImage(this, "/avatar?id=" + ApiClient.enc(bcid), true, bmp -> { if (bmp != null) av.setImageBitmap(bmp); });
+            row.addView(av, alp);
+            TextView tv = new TextView(this);
+            tv.setText("@" + buname + "  •  " + btitle);
+            tv.setTextSize(14);
+            tv.setTextColor(ThemeManager.getAccentColor(this));
+            row.addView(tv);
+            row.setOnClickListener(v -> {
+                String cur = msgInput.getText().toString();
+                String ins = "@" + buname + " ";
+                String updated = cur.substring(0, atIdx) + ins + cur.substring(cursor);
+                lastInlineBotKey = "";
+                msgInput.setText(updated);
+                msgInput.setSelection(atIdx + ins.length());
+            });
+            mentionList.addView(row);
+            count++;
+            if (count >= 6) break;
+        }
         for (final String[] m : chatMembers) {
             String uid = m[0], name = m[1], uname = m[2];
             if (!q.isEmpty() && !name.toLowerCase().contains(q) && !uname.toLowerCase().contains(q)) continue;
@@ -2132,7 +2747,7 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
                         }
                     }
                 }
-                boolean wasNearBottom = !userScrolled || messages.isEmpty() || (listView != null && listView.getLastVisiblePosition() >= messages.size() - 2);
+                boolean wasNearBottom = messages.isEmpty() || (listView != null && listView.getLastVisiblePosition() >= messages.size() - 4);
                 boolean hasNewIn = false;
                 boolean hasNewOut = false;
                 int removedPendingOut = 0;
@@ -2163,8 +2778,10 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
                                 String upBtns = updated.inlineButtons != null ? updated.inlineButtons.toString() : "";
                                 boolean structChanged = mediaChanged || !exBtns.equals(upBtns) || !ex.text.equals(updated.text) || !ex.html.equals(updated.html) || ex.edited != updated.edited || !ex.reactions.equals(updated.reactions) || ex.read != updated.read || ex.pending != updated.pending || ex.failed != updated.failed || ex.uploading != updated.uploading || (updated.pollJson != null && !updated.pollJson.toString().equals(ex.pollJson != null ? ex.pollJson.toString() : ""));
                                 if (structChanged) {
-                                    ex.reactions.clear();
-                                    ex.reactions.addAll(updated.reactions);
+                                    if (ex.id != pendingReactionMsgId || System.currentTimeMillis() > pendingReactionUntilMs) {
+                                        ex.reactions.clear();
+                                        ex.reactions.addAll(updated.reactions);
+                                    }
                                     ex.text = updated.text;
                                     ex.html = updated.html;
                                     ex.edited = updated.edited;
@@ -2389,6 +3006,7 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
         m.stickerUrl = o.optString("sticker_url", "");
         m.stickerTgsUrl = o.optString("sticker_tgs_url", "");
         m.stickerVideoUrl = o.optString("sticker_video_url", "");
+        m.stickerSetId = o.optString("sticker_set_id", "");
         m.mediaUrl = o.optString("media_url", "");
         m.audioUrl = o.optString("audio_url", "");
         m.videoUrl = o.optString("video_url", "");
@@ -2441,6 +3059,7 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
             }
         }
         m.pollJson = o.optJSONObject("poll");
+        m.linkPreview = o.optJSONObject("link_preview");
         m.inlineButtons = o.optJSONArray("inline_buttons");
         if (m.inlineButtons == null) m.inlineButtons = o.optJSONArray("buttons");
         JSONArray rx = o.optJSONArray("reactions");
@@ -2546,13 +3165,32 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
         try {
             recFile = new java.io.File(getCacheDir(), "voice_" + System.currentTimeMillis() + ".m4a");
             mediaRec = new android.media.MediaRecorder();
-            mediaRec.setAudioSource(android.media.MediaRecorder.AudioSource.MIC);
-            mediaRec.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4);
-            mediaRec.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC);
-            mediaRec.setAudioSamplingRate(44100);
-            mediaRec.setAudioEncodingBitRate(96000);
-            mediaRec.setOutputFile(recFile.getAbsolutePath());
-            mediaRec.prepare();
+            try {
+                mediaRec.setAudioSource(android.media.MediaRecorder.AudioSource.MIC);
+                mediaRec.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4);
+                mediaRec.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC);
+                mediaRec.setAudioSamplingRate(44100);
+                mediaRec.setAudioEncodingBitRate(96000);
+                mediaRec.setOutputFile(recFile.getAbsolutePath());
+                mediaRec.prepare();
+            } catch (Exception e1) {
+                try {
+                    mediaRec.reset();
+                    mediaRec.setAudioSource(android.media.MediaRecorder.AudioSource.MIC);
+                    mediaRec.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4);
+                    mediaRec.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC);
+                    mediaRec.setOutputFile(recFile.getAbsolutePath());
+                    mediaRec.prepare();
+                } catch (Exception e2) {
+                    mediaRec.reset();
+                    recFile = new java.io.File(getCacheDir(), "voice_" + System.currentTimeMillis() + ".3gp");
+                    mediaRec.setAudioSource(android.media.MediaRecorder.AudioSource.MIC);
+                    mediaRec.setOutputFormat(android.media.MediaRecorder.OutputFormat.THREE_GPP);
+                    mediaRec.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AMR_NB);
+                    mediaRec.setOutputFile(recFile.getAbsolutePath());
+                    mediaRec.prepare();
+                }
+            }
             mediaRec.start();
         } catch (Exception ex) {
             stopAndFinishRecording(false);
@@ -2575,6 +3213,11 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
         }
         if (!recordingActive || !recordingIsVideo) return;
         try {
+            if (squareRec != null) {
+                try { squareRec.stopAndRelease(); } catch (Exception ignored) {}
+                squareRec = null;
+                recCamera = null;
+            }
             if (mediaRec != null) {
                 try { mediaRec.stop(); } catch (Exception ignored) {}
                 try { mediaRec.release(); } catch (Exception ignored) {}
@@ -2619,15 +3262,19 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
                     break;
                 }
             }
-            recCamera = android.hardware.Camera.open(camId);
+            try {
+                recCamera = android.hardware.Camera.open(camId);
+            } catch (Exception ce) {
+                recCamera = android.hardware.Camera.open();
+            }
             android.hardware.Camera.Parameters params = recCamera.getParameters();
-            int vidW = 480, vidH = 480;
+            int vidW = 640, vidH = 480;
+            int bestSq = 0;
             java.util.List<android.hardware.Camera.Size> sizes = params.getSupportedVideoSizes();
             if (sizes == null || sizes.isEmpty()) sizes = params.getSupportedPreviewSizes();
-            if (sizes != null) {
-                int bestSq = 0;
+            if (sizes != null && !sizes.isEmpty()) {
                 for (android.hardware.Camera.Size sz : sizes) {
-                    if (sz.width == sz.height && sz.width >= 320 && sz.width <= 720) {
+                    if (sz.width == sz.height && sz.width >= 320 && sz.width <= 640) {
                         if (bestSq == 0 || Math.abs(sz.width - 480) < Math.abs(bestSq - 480)) {
                             bestSq = sz.width;
                         }
@@ -2636,26 +3283,67 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
                 if (bestSq > 0) {
                     vidW = bestSq;
                     vidH = bestSq;
+                } else {
+                    android.hardware.Camera.Size bestRect = null;
+                    int bestDiff = Integer.MAX_VALUE;
+                    for (android.hardware.Camera.Size sz : sizes) {
+                        if (sz.width <= 1280 && sz.height <= 720) {
+                            int diff = Math.abs(sz.width - 640) + Math.abs(sz.height - 480);
+                            if (diff < bestDiff) { bestDiff = diff; bestRect = sz; }
+                        }
+                    }
+                    if (bestRect == null) bestRect = sizes.get(0);
+                    vidW = bestRect.width;
+                    vidH = bestRect.height;
                 }
             }
-            recCamera.setDisplayOrientation(90);
+            int prevW = vidW, prevH = vidH;
+            try {
+                java.util.List<android.hardware.Camera.Size> pSizes = params.getSupportedPreviewSizes();
+                if (pSizes != null && !pSizes.isEmpty()) {
+                    android.hardware.Camera.Size bestPrev = pSizes.get(0);
+                    int bestP = Integer.MAX_VALUE;
+                    for (android.hardware.Camera.Size psz : pSizes) {
+                        int d = Math.abs(psz.width - vidW) + Math.abs(psz.height - vidH);
+                        if (d < bestP) { bestP = d; bestPrev = psz; }
+                    }
+                    prevW = bestPrev.width;
+                    prevH = bestPrev.height;
+                    params.setPreviewSize(prevW, prevH);
+                    recCamera.setParameters(params);
+                }
+            } catch (Exception ignored) {}
+
+            recFile = new java.io.File(getCacheDir(), "vnote_" + System.currentTimeMillis() + ".mp4");
+            if (bestSq == 0) {
+                final int dispW = videoNotePreview != null ? videoNotePreview.getWidth() : 480;
+                final int dispH = videoNotePreview != null ? videoNotePreview.getHeight() : 480;
+                squareRec = new com.metrogram.app.util.SquareCameraRecorder();
+                squareRec.start(recCamera, camOrientation, useFrontCamera, prevW, prevH, st, dispW, dispH, recFile, () -> runOnUiThread(() -> {
+                    stopAndFinishRecording(false);
+                    android.widget.Toast.makeText(ChatActivity.this, "Не удалось запустить камеру кружка", android.widget.Toast.LENGTH_SHORT).show();
+                }));
+                return;
+            }
+
+            try { recCamera.setDisplayOrientation(90); } catch (Exception ignored) {}
             recCamera.setPreviewTexture(st);
             recCamera.startPreview();
             recCamera.unlock();
 
-            recFile = new java.io.File(getCacheDir(), "vnote_" + System.currentTimeMillis() + ".mp4");
             mediaRec = new android.media.MediaRecorder();
-            mediaRec.setCamera(recCamera);
-            mediaRec.setAudioSource(android.media.MediaRecorder.AudioSource.CAMCORDER);
-            mediaRec.setVideoSource(android.media.MediaRecorder.VideoSource.CAMERA);
-            mediaRec.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4);
-            mediaRec.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC);
-            mediaRec.setVideoEncoder(android.media.MediaRecorder.VideoEncoder.H264);
-            mediaRec.setVideoFrameRate(30);
-            mediaRec.setVideoEncodingBitRate(1200000);
-            mediaRec.setOrientationHint(camOrientation);
             try {
+                mediaRec.setCamera(recCamera);
+                mediaRec.setAudioSource(android.media.MediaRecorder.AudioSource.MIC);
+                mediaRec.setVideoSource(android.media.MediaRecorder.VideoSource.CAMERA);
+                mediaRec.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4);
+                mediaRec.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC);
+                mediaRec.setAudioSamplingRate(44100);
+                mediaRec.setAudioEncodingBitRate(96000);
+                mediaRec.setVideoEncoder(android.media.MediaRecorder.VideoEncoder.H264);
                 mediaRec.setVideoSize(vidW, vidH);
+                mediaRec.setVideoEncodingBitRate(1000000);
+                mediaRec.setOrientationHint(camOrientation);
                 mediaRec.setOutputFile(recFile.getAbsolutePath());
                 mediaRec.prepare();
             } catch (Exception sqEx) {
@@ -2665,10 +3353,10 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
                 mediaRec.setVideoSource(android.media.MediaRecorder.VideoSource.CAMERA);
                 mediaRec.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4);
                 mediaRec.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC);
+                mediaRec.setAudioSamplingRate(44100);
+                mediaRec.setAudioEncodingBitRate(96000);
                 mediaRec.setVideoEncoder(android.media.MediaRecorder.VideoEncoder.H264);
-                mediaRec.setVideoSize(640, 480);
-                mediaRec.setVideoFrameRate(30);
-                mediaRec.setVideoEncodingBitRate(1200000);
+                mediaRec.setVideoSize(vidW, vidH);
                 mediaRec.setOrientationHint(camOrientation);
                 mediaRec.setOutputFile(recFile.getAbsolutePath());
                 mediaRec.prepare();
@@ -2712,6 +3400,11 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
             }).start();
         }
 
+        if (squareRec != null) {
+            try { squareRec.stopAndRelease(); } catch (Exception ignored) {}
+            squareRec = null;
+            recCamera = null;
+        }
         try {
             if (mediaRec != null) {
                 mediaRec.stop();
@@ -2805,6 +3498,99 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
         replyToId = 0;
         editingMsgId = 0;
         replyBar.setVisibility(View.GONE);
+    }
+
+    private void setReplyBarText(String txt) {
+        if (replyInfoTv == null) return;
+        String t = txt != null ? txt : "";
+        if (hasEmojiChars(t)) {
+            replyInfoTv.setText(renderRichHtml(android.text.TextUtils.htmlEncode(t), replyInfoTv));
+        } else {
+            replyInfoTv.setText(t);
+        }
+    }
+
+    private void updateMsgSelectUi() {
+        if (msgSelectMode) {
+            if (selectedMsgIds.isEmpty()) {
+                exitMsgSelectMode();
+                return;
+            }
+            titleWrap.setVisibility(View.GONE);
+            btnMore.setVisibility(View.GONE);
+            topActionsWrap.setVisibility(View.GONE);
+            msgSelectBar.setVisibility(View.VISIBLE);
+            msgSelCountTv.setText(String.valueOf(selectedMsgIds.size()));
+        } else {
+            msgSelectBar.setVisibility(View.GONE);
+            titleWrap.setVisibility(View.VISIBLE);
+            titleWrap.setAlpha(1f);
+            titleWrap.setTranslationX(0);
+            btnMore.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void toggleMsgSelected(long mid) {
+        if (selectedMsgIds.contains(mid)) selectedMsgIds.remove(mid);
+        else selectedMsgIds.add(mid);
+        updateMsgSelectUi();
+        if (adapter != null) adapter.notifyDataSetChanged();
+    }
+
+    private void exitMsgSelectMode() {
+        msgSelectMode = false;
+        selectedMsgIds.clear();
+        updateMsgSelectUi();
+        if (adapter != null) adapter.notifyDataSetChanged();
+    }
+
+    private void copySelectedMessages() {
+        if (selectedMsgIds.isEmpty()) return;
+        StringBuilder sb = new StringBuilder();
+        for (MessageItem mi : messages) {
+            if (selectedMsgIds.contains(mi.id) && mi.text != null && !mi.text.isEmpty()) {
+                if (sb.length() > 0) sb.append("\n");
+                sb.append(mi.text);
+            }
+        }
+        if (sb.length() > 0) {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("WPgram", sb.toString()));
+            android.widget.Toast.makeText(this, Strings.get(this, "copied"), android.widget.Toast.LENGTH_SHORT).show();
+        }
+        exitMsgSelectMode();
+    }
+
+    private void forwardSelectedMessages() {
+        if (selectedMsgIds.isEmpty()) return;
+        StringBuilder sb = new StringBuilder();
+        for (Long id : selectedMsgIds) {
+            if (sb.length() > 0) sb.append(",");
+            sb.append(id);
+        }
+        exitMsgSelectMode();
+        Intent it = new Intent(this, ForwardActivity.class);
+        it.putExtra("from_cid", chatId);
+        it.putExtra("msg_ids", sb.toString());
+        startActivity(it);
+    }
+
+    private void confirmDeleteSelectedMessages() {
+        if (selectedMsgIds.isEmpty()) return;
+        final StringBuilder sb = new StringBuilder();
+        for (Long id : selectedMsgIds) {
+            if (sb.length() > 0) sb.append(",");
+            sb.append(id);
+        }
+        ThemeManager.alert(this)
+            .setMessage(Strings.isEn(this) ? ("Delete selected messages (" + selectedMsgIds.size() + ")?") : ("Удалить выбранные сообщения (" + selectedMsgIds.size() + ")?"))
+            .setPositiveButton(Strings.get(this, "yes"), (d, w) -> {
+                exitMsgSelectMode();
+                ApiClient.getJson(this, "/delete_messages?id=" + ApiClient.enc(chatId) + "&msg_ids=" + ApiClient.enc(sb.toString()),
+                    (c, j, e) -> { seenIds.clear(); messages.clear(); fetchMessages(true); });
+            })
+            .setNegativeButton(Strings.get(this, "cancel"), null)
+            .show();
     }
 
     private void openTopActions() {
@@ -3111,7 +3897,7 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
                     it.putExtra(android.provider.MediaStore.EXTRA_OUTPUT, cameraOutputUri);
                 }
             } catch (Exception ignored) { cameraOutputUri = null; }
-            startActivityForResult(it, REQ_CAMERA);
+            (getParent() != null ? getParent() : this).startActivityForResult(it, REQ_CAMERA);
         } catch (Exception ex) {
             android.widget.Toast.makeText(this, "Камера недоступна", android.widget.Toast.LENGTH_SHORT).show();
         }
@@ -3120,11 +3906,11 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
     private void pickMedia() {
         Intent it = new Intent(Intent.ACTION_GET_CONTENT);
         it.setType("image/*");
-        startActivityForResult(it, REQ_PICK_MEDIA);
+        (getParent() != null ? getParent() : this).startActivityForResult(it, REQ_PICK_MEDIA);
     }
 
     @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+    public void onActivityResult(int requestCode, int resultCode, Intent data) {
         if (requestCode == REQ_VIDEO_NOTE && resultCode == RESULT_OK && data != null && data.getData() != null) {
             final Uri vUri = data.getData();
             new Thread(() -> {
@@ -3145,21 +3931,81 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
                 final Uri capUri = cameraOutputUri != null ? cameraOutputUri : (data != null ? data.getData() : null);
                 if (capUri != null) {
                     new Thread(() -> {
-                        try (InputStream is = getContentResolver().openInputStream(capUri)) {
-                            if (is == null) return;
-                            ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                            byte[] buf = new byte[16384];
-                            int n;
-                            while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
-                            byte[] bytes = bos.toByteArray();
-                            if (bytes.length > 0) {
-                                ApiClient.uploadBytes(this, "/upload_photo?id=" + ApiClient.enc(chatId), "photo", "camera.jpg", bytes,
-                                    (c, j, e) -> {
-                                        inlineGalLoaded = false;
-                                        fetchMessages(true);
-                                    });
+                        java.io.File tmpCam = null;
+                        try {
+                            tmpCam = new java.io.File(getCacheDir(), "cam_tmp_" + System.currentTimeMillis() + ".jpg");
+                            try (InputStream is0 = getContentResolver().openInputStream(capUri);
+                                 java.io.FileOutputStream fos0 = new java.io.FileOutputStream(tmpCam)) {
+                                if (is0 != null) {
+                                    byte[] b0 = new byte[16384];
+                                    int n0;
+                                    while ((n0 = is0.read(b0)) > 0) fos0.write(b0, 0, n0);
+                                }
                             }
-                        } catch (Exception ignored) {}
+                            int rotDeg = 0;
+                            try {
+                                android.media.ExifInterface exif = new android.media.ExifInterface(tmpCam.getAbsolutePath());
+                                int ori = exif.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_NORMAL);
+                                if (ori == android.media.ExifInterface.ORIENTATION_ROTATE_90) rotDeg = 90;
+                                else if (ori == android.media.ExifInterface.ORIENTATION_ROTATE_180) rotDeg = 180;
+                                else if (ori == android.media.ExifInterface.ORIENTATION_ROTATE_270) rotDeg = 270;
+                            } catch (Exception ignored) {}
+
+                            android.graphics.BitmapFactory.Options bo = new android.graphics.BitmapFactory.Options();
+                            bo.inJustDecodeBounds = true;
+                            android.graphics.BitmapFactory.decodeFile(tmpCam.getAbsolutePath(), bo);
+                            int maxD = Math.max(bo.outWidth, bo.outHeight);
+                            int sample = 1;
+                            while (maxD / sample > 1600) sample *= 2;
+                            android.graphics.BitmapFactory.Options do2 = new android.graphics.BitmapFactory.Options();
+                            do2.inSampleSize = sample;
+                            do2.inPreferredConfig = android.graphics.Bitmap.Config.RGB_565;
+                            android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeFile(tmpCam.getAbsolutePath(), do2);
+
+                            byte[] bytes = null;
+                            if (bmp != null) {
+                                if (rotDeg != 0) {
+                                    android.graphics.Matrix mx = new android.graphics.Matrix();
+                                    mx.postRotate(rotDeg);
+                                    android.graphics.Bitmap rotB = android.graphics.Bitmap.createBitmap(bmp, 0, 0, bmp.getWidth(), bmp.getHeight(), mx, true);
+                                    if (rotB != bmp) bmp.recycle();
+                                    bmp = rotB;
+                                }
+                                int bw = bmp.getWidth(), bh = bmp.getHeight();
+                                if (Math.max(bw, bh) > 1600) {
+                                    float sc = 1600f / Math.max(bw, bh);
+                                    android.graphics.Bitmap scB = android.graphics.Bitmap.createScaledBitmap(bmp, Math.round(bw * sc), Math.round(bh * sc), true);
+                                    if (scB != bmp) bmp.recycle();
+                                    bmp = scB;
+                                }
+                                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                                bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, bos);
+                                bmp.recycle();
+                                bytes = bos.toByteArray();
+                            }
+                            if (bytes != null && bytes.length > 0) {
+                                final java.io.File prevFile = new java.io.File(getCacheDir(), "cam_prev_" + System.currentTimeMillis() + ".jpg");
+                                try (java.io.FileOutputStream pfos = new java.io.FileOutputStream(prevFile)) {
+                                    pfos.write(bytes);
+                                }
+                                runOnUiThread(() -> {
+                                    hideAttachMenu();
+                                    ArrayList<String> paths = new ArrayList<>();
+                                    paths.add(prevFile.getAbsolutePath());
+                                    Intent pit = new Intent(this, GalleryPickerActivity.class);
+                                    pit.putExtra("cid", chatId);
+                                    pit.putExtra("thread_id", activeThreadId);
+                                    if (replyToId > 0) pit.putExtra("reply_to_id", replyToId);
+                                    pit.putStringArrayListExtra("pre_paths", paths);
+                                    pit.putExtra("pre_videos", new boolean[]{false});
+                                    (getParent() != null ? getParent() : this).startActivityForResult(pit, REQ_GALLERY_PICK);
+                                });
+                            }
+                        } catch (Throwable t) {
+                            runOnUiThread(() -> android.widget.Toast.makeText(this, "Не удалось обработать фото", android.widget.Toast.LENGTH_SHORT).show());
+                        } finally {
+                            if (tmpCam != null && tmpCam.exists()) tmpCam.delete();
+                        }
                     }).start();
                 } else if (data != null && data.getExtras() != null && data.getExtras().get("data") instanceof android.graphics.Bitmap) {
                     final android.graphics.Bitmap bmp = (android.graphics.Bitmap) data.getExtras().get("data");
@@ -3190,6 +4036,8 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
                 galSelectedIdx.clear();
                 inlineGalDoneBtn.setVisibility(View.GONE);
                 inlineGalAdapter.notifyDataSetChanged();
+                replyToId = 0;
+                if (replyBar != null) replyBar.setVisibility(View.GONE);
                 hideAttachMenu();
                 fetchMessages(true);
             } else if (resultCode == RESULT_FIRST_USER + 1 && data != null) {
@@ -3214,7 +4062,7 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
             String rTxt = data.getStringExtra("reply_text");
             if (rId > 0) {
                 replyToId = rId;
-                replyInfoTv.setText(rTxt != null ? rTxt : "");
+                setReplyBarText(rTxt != null ? rTxt : "");
                 replyBar.setVisibility(View.VISIBLE);
                 msgInput.requestFocus();
             }
@@ -3264,25 +4112,37 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
         LinearLayout rxRow = new LinearLayout(this);
         rxRow.setOrientation(LinearLayout.HORIZONTAL);
         String[] emojis = {"👍", "❤️", "🔥", "😂", "😮", "😢"};
+        int rxCellH = ThemeManager.dp(this, 36);
         for (final String em : emojis) {
-            TextView tv = new TextView(this);
-            tv.setText(em);
-            tv.setTextSize(20);
-            tv.setGravity(Gravity.CENTER);
-            tv.setPadding(0, ThemeManager.dp(this, 6), 0, ThemeManager.dp(this, 6));
-            tv.setOnClickListener(v -> {
+            String url = tgEmojiMap.get(em);
+            if (url == null) url = tgEmojiMap.get(em.replace("\uFE0F", ""));
+            View cell;
+            if (url != null && !url.startsWith("tgs:")) {
+                ImageView iv = new ImageView(this);
+                iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                int pad = ThemeManager.dp(this, 4);
+                iv.setPadding(pad, pad, pad, pad);
+                ApiClient.loadImage(this, url, true, bmp -> { if (bmp != null) iv.setImageBitmap(bmp); });
+                cell = iv;
+            } else {
+                TextView tv = new TextView(this);
+                tv.setText(em);
+                tv.setTextSize(20);
+                tv.setGravity(Gravity.CENTER);
+                cell = tv;
+            }
+            cell.setOnClickListener(v -> {
                 pw.dismiss();
-                ApiClient.getJson(this, "/react?id=" + ApiClient.enc(chatId) + "&msg_id=" + m.id + "&emoji=" + ApiClient.enc(em),
-                    (c, j, e) -> { seenIds.clear(); messages.clear(); fetchMessages(false); });
+                triggerReactionWithAnim(m, em, null);
             });
-            rxRow.addView(tv, new LinearLayout.LayoutParams(0, -2, 1f));
+            rxRow.addView(cell, new LinearLayout.LayoutParams(0, rxCellH, 1f));
         }
         box.addView(rxRow);
 
         box.addView(makeCtxBtn(Strings.get(this, "reply"), false, v -> {
             pw.dismiss();
             replyToId = m.id;
-            replyInfoTv.setText(m.sender + ": " + getMessagePreviewLabel(m));
+            setReplyBarText(m.sender + ": " + getMessagePreviewLabel(m));
             replyBar.setVisibility(View.VISIBLE);
         }));
         if (m.out) {
@@ -3323,7 +4183,7 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
         TextView tv = new TextView(this);
         tv.setText(txt);
         tv.setTextSize(17);
-        tv.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        tv.setTypeface(ThemeManager.lightTypeface());
         tv.setTextColor(danger ? 0xFFFF5555 : ThemeManager.textColor(this));
         tv.setPadding(ThemeManager.dp(this, 16), ThemeManager.dp(this, 9), ThemeManager.dp(this, 16), ThemeManager.dp(this, 9));
         tv.setOnClickListener(l);
@@ -3398,7 +4258,7 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
                                 animate().translationX(0).setDuration(180).start();
                                 if (lastDx <= -ThemeManager.dp(ChatActivity.this, 34)) {
                                     replyToId = rowMsg.id;
-                                    replyInfoTv.setText(rowMsg.sender + ": " + getMessagePreviewLabel(rowMsg));
+                                    setReplyBarText(rowMsg.sender + ": " + getMessagePreviewLabel(rowMsg));
                                     replyBar.setVisibility(View.VISIBLE);
                                 }
                                 return true;
@@ -3476,7 +4336,7 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
                                     ThemeManager.dp(ChatActivity.this, 7), ThemeManager.dp(ChatActivity.this, 3));
                 if (!m.replySender.isEmpty()) {
                     TextView rsTv = new TextView(ChatActivity.this);
-                    rsTv.setText(m.replySender);
+                    rsTv.setText(hasEmojiChars(m.replySender) ? renderRichHtml(android.text.TextUtils.htmlEncode(m.replySender), rsTv) : m.replySender);
                     rsTv.setTextSize(11.5f);
                     rsTv.setTypeface(Typeface.DEFAULT_BOLD);
                     rsTv.setSingleLine(true);
@@ -3484,7 +4344,7 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
                     rTxtWrap.addView(rsTv);
                 }
                 TextView rtTv = new TextView(ChatActivity.this);
-                rtTv.setText(m.replyText);
+                rtTv.setText(hasEmojiChars(m.replyText) ? renderRichHtml(android.text.TextUtils.htmlEncode(m.replyText), rtTv) : m.replyText);
                 rtTv.setTextSize(12);
                 rtTv.setMaxLines(2);
                 rtTv.setEllipsize(TextUtils.TruncateAt.END);
@@ -3535,6 +4395,7 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
                         }).start();
                     });
                 } catch (Exception ignored) {}
+                if (!m.stickerSetId.isEmpty()) { final String ssid = m.stickerSetId; sWrap.setOnClickListener(v -> openStickerSetDialog(ssid)); }
                 bubble.addView(sWrap, new LinearLayout.LayoutParams(sSz, sSz));
             } else if (!m.stickerVideoUrl.isEmpty()) {
                 int sSz = ThemeManager.dp(ChatActivity.this, 140);
@@ -3572,6 +4433,7 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
                     }
                     @Override public void onSurfaceTextureUpdated(android.graphics.SurfaceTexture st) {}
                 });
+                if (!m.stickerSetId.isEmpty()) { final String ssid = m.stickerSetId; sWrap.setOnClickListener(v -> openStickerSetDialog(ssid)); }
                 bubble.addView(sWrap, new LinearLayout.LayoutParams(sSz, sSz));
             } else if (m.albumUrls.size() > 1 && m.videoUrl.isEmpty()) {
                 android.widget.GridLayout grid = new android.widget.GridLayout(ChatActivity.this);
@@ -3594,7 +4456,7 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
                         mv.putExtra("url", au);
                         mv.putExtra("msg_id", m.id);
                         mv.putExtra("reply_text", m.sender + ": " + m.text);
-                        startActivityForResult(mv, REQ_MEDIA_REPLY);
+                        (getParent() != null ? getParent() : ChatActivity.this).startActivityForResult(mv, REQ_MEDIA_REPLY);
                     });
                     grid.addView(giv);
                 }
@@ -3676,7 +4538,7 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
                     blurMask.setBackgroundColor(0xCC111111);
                     pWrap.addView(blurMask, new android.widget.FrameLayout.LayoutParams(dispW, dispH, Gravity.CENTER));
                     TextView secTv = new TextView(ChatActivity.this);
-                    secTv.setText("🔥 Скрытое фото\n" + (m.ttl > 0 ? (m.ttl + " сек.") : "1 просмотр"));
+                    secTv.setText("Скрытое фото\n" + (m.ttl > 0 ? (m.ttl + " сек.") : "1 просмотр"));
                     secTv.setTextColor(0xFFFFFFFF);
                     secTv.setTextSize(13);
                     secTv.setGravity(Gravity.CENTER);
@@ -3693,11 +4555,12 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
                         mv.putExtra("is_secret", m.isSecret);
                         mv.putExtra("ttl", m.ttl);
                         mv.putExtra("reply_text", m.sender + ": " + m.text);
-                        startActivityForResult(mv, REQ_MEDIA_REPLY);
+                        (getParent() != null ? getParent() : ChatActivity.this).startActivityForResult(mv, REQ_MEDIA_REPLY);
                     };
                     pWrap.setOnClickListener(openPhoto);
                     iv.setOnClickListener(openPhoto);
                 }
+                if (isStickerImg && !m.stickerSetId.isEmpty()) { final String ssid = m.stickerSetId; pWrap.setOnClickListener(v -> openStickerSetDialog(ssid)); iv.setOnClickListener(v -> openStickerSetDialog(ssid)); }
                 if (m.uploading) addUploadOverlay(pWrap, m);
                 bubble.addView(pWrap);
             }
@@ -3734,8 +4597,15 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
             if (!dispText.isEmpty()) {
                 TextView tv = new TextView(ChatActivity.this);
                 if (!m.html.isEmpty() && (m.html.contains("<b>") || m.html.contains("<i>") || m.html.contains("<u>")
-                    || m.html.contains("<s>") || m.html.contains("<tt>") || m.html.contains("<a "))) {
-                    tv.setText(renderRichHtml(m.html));
+                    || m.html.contains("<s>") || m.html.contains("<tt>") || m.html.contains("<a ") || m.html.contains("<img "))) {
+                    tv.setText(renderRichHtml(m.html, tv));
+                } else if (hasEmojiChars(dispText)) {
+                    String enc = android.text.TextUtils.htmlEncode(dispText).replace("\n", "<br/>");
+                    tv.setText(renderRichHtml(enc, tv));
+                    try {
+                        android.text.util.Linkify.addLinks(tv, android.text.util.Linkify.WEB_URLS);
+                        wrapUrlSpansInTextView(tv);
+                    } catch (Exception ignored) {}
                 } else {
                     tv.setText(dispText);
                     try {
@@ -3750,9 +4620,76 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
                 tv.setTextColor(m.out ? 0xFFFFFFFF : ThemeManager.textColor(ChatActivity.this));
                 bubble.addView(tv);
             }
+            if (m.linkPreview != null) {
+                final String lpUrl = m.linkPreview.optString("url", "");
+                String lpSite = m.linkPreview.optString("site", "");
+                String lpTitle = m.linkPreview.optString("title", "");
+                String lpDesc = m.linkPreview.optString("desc", "");
+                String lpPhoto = m.linkPreview.optString("photo", "");
+                if (!lpSite.isEmpty() || !lpTitle.isEmpty() || !lpDesc.isEmpty() || !lpPhoto.isEmpty()) {
+                    LinearLayout lpCard = new LinearLayout(ChatActivity.this);
+                    lpCard.setOrientation(LinearLayout.HORIZONTAL);
+                    lpCard.setBackgroundColor(m.out ? 0x1AFFFFFF : (ThemeManager.isLight(ChatActivity.this) ? 0x0F000000 : 0x18FFFFFF));
+                    LinearLayout.LayoutParams lclp = new LinearLayout.LayoutParams(-1, -2);
+                    lclp.topMargin = ThemeManager.dp(ChatActivity.this, 6);
+                    lclp.bottomMargin = ThemeManager.dp(ChatActivity.this, 2);
+
+                    View bar = new View(ChatActivity.this);
+                    bar.setBackgroundColor(m.out ? 0xCCFFFFFF : ThemeManager.getAccentColor(ChatActivity.this));
+                    lpCard.addView(bar, new LinearLayout.LayoutParams(ThemeManager.dp(ChatActivity.this, 3), -1));
+
+                    LinearLayout lpInner = new LinearLayout(ChatActivity.this);
+                    lpInner.setOrientation(LinearLayout.VERTICAL);
+                    int lpad = ThemeManager.dp(ChatActivity.this, 8);
+                    lpInner.setPadding(lpad, ThemeManager.dp(ChatActivity.this, 6), lpad, ThemeManager.dp(ChatActivity.this, 6));
+
+                    if (!lpSite.isEmpty()) {
+                        TextView sTv = new TextView(ChatActivity.this);
+                        sTv.setText(lpSite);
+                        sTv.setTextSize(12);
+                        sTv.setTypeface(Typeface.DEFAULT_BOLD);
+                        sTv.setTextColor(m.out ? 0xEEFFFFFF : ThemeManager.getAccentColor(ChatActivity.this));
+                        sTv.setSingleLine(true);
+                        sTv.setEllipsize(TextUtils.TruncateAt.END);
+                        lpInner.addView(sTv);
+                    }
+                    if (!lpTitle.isEmpty()) {
+                        TextView tTv = new TextView(ChatActivity.this);
+                        tTv.setText(lpTitle);
+                        tTv.setTextSize(13.5f);
+                        tTv.setTypeface(Typeface.DEFAULT_BOLD);
+                        tTv.setTextColor(m.out ? 0xFFFFFFFF : ThemeManager.textColor(ChatActivity.this));
+                        tTv.setMaxLines(2);
+                        tTv.setEllipsize(TextUtils.TruncateAt.END);
+                        lpInner.addView(tTv);
+                    }
+                    if (!lpDesc.isEmpty()) {
+                        TextView dTv = new TextView(ChatActivity.this);
+                        dTv.setText(lpDesc);
+                        dTv.setTextSize(12);
+                        dTv.setTextColor(m.out ? 0xDDFFFFFF : ThemeManager.subTextColor(ChatActivity.this));
+                        dTv.setMaxLines(3);
+                        dTv.setEllipsize(TextUtils.TruncateAt.END);
+                        lpInner.addView(dTv);
+                    }
+                    if (!lpPhoto.isEmpty()) {
+                        ImageView piv = new ImageView(ChatActivity.this);
+                        piv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                        LinearLayout.LayoutParams pilp = new LinearLayout.LayoutParams(-1, ThemeManager.dp(ChatActivity.this, 130));
+                        pilp.topMargin = ThemeManager.dp(ChatActivity.this, 6);
+                        ApiClient.loadImage(ChatActivity.this, lpPhoto, true, bmp -> { if (bmp != null) piv.setImageBitmap(bmp); });
+                        lpInner.addView(piv, pilp);
+                    }
+                    lpCard.addView(lpInner, new LinearLayout.LayoutParams(0, -2, 1f));
+                    if (!lpUrl.isEmpty()) {
+                        lpCard.setOnClickListener(v -> openSmartUrl(lpUrl));
+                    }
+                    bubble.addView(lpCard, lclp);
+                }
+            }
             if (!m.fileUrl.isEmpty()) {
                 final String rawName = !m.fileName.isEmpty() ? m.fileName
-                    : (m.text != null ? m.text.replace("📎 ", "").split("\n")[0].trim() : ("file_" + m.id));
+                    : (m.text != null ? m.text.replace("📎 ", "").replace("Файл: ", "").split("\n")[0].trim() : ("file_" + m.id));
                 com.metrogram.app.ui.MetroFileDownloadView fdv = new com.metrogram.app.ui.MetroFileDownloadView(
                     ChatActivity.this, m.fileUrl, rawName, m.fileSize, m.out,
                     (file, fn) -> saveDownloadedFileToDownloads(file, fn));
@@ -3768,38 +4705,103 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
                 LinearLayout rxRow = new LinearLayout(ChatActivity.this);
                 rxRow.setOrientation(LinearLayout.HORIZONTAL);
                 rxRow.setPadding(0, ThemeManager.dp(ChatActivity.this, 4), 0, ThemeManager.dp(ChatActivity.this, 2));
+                final boolean animThisMsg = (m.id == animateReactionMsgId);
+                final String animEm = animateReactionEmoji;
+                final int animKind = animateReactionKind;
+                if (animThisMsg) {
+                    animateReactionMsgId = 0;
+                    animateReactionEmoji = "";
+                    animateReactionKind = 0;
+                }
                 for (final String rxItem : m.reactions) {
-                    final String emo = rxItem.split(" ")[0];
-                    TextView pill = new TextView(ChatActivity.this);
-                    pill.setText(rxItem);
-                    pill.setTextSize(12);
-                    pill.setTextColor(m.out ? 0xFFFFFFFF : ThemeManager.textColor(ChatActivity.this));
+                    String[] rParts = rxItem.split(" ");
+                    final String emo = rParts.length > 0 ? rParts[0] : rxItem;
+                    final String cntStr = rParts.length > 1 ? rParts[1] : "";
+
+                    final LinearLayout pill = new LinearLayout(ChatActivity.this);
+                    pill.setOrientation(LinearLayout.HORIZONTAL);
+                    pill.setGravity(Gravity.CENTER_VERTICAL);
                     pill.setBackgroundColor(m.out ? 0x33FFFFFF : (ThemeManager.isLight(ChatActivity.this) ? 0x1A000000 : 0x22888888));
-                    pill.setPadding(ThemeManager.dp(ChatActivity.this, 7), ThemeManager.dp(ChatActivity.this, 2),
-                                    ThemeManager.dp(ChatActivity.this, 7), ThemeManager.dp(ChatActivity.this, 2));
+                    pill.setPadding(ThemeManager.dp(ChatActivity.this, 7), ThemeManager.dp(ChatActivity.this, 3),
+                                    ThemeManager.dp(ChatActivity.this, 7), ThemeManager.dp(ChatActivity.this, 3));
+
+                    String emUrl = tgEmojiMap.get(emo);
+                    if (emUrl == null) emUrl = tgEmojiMap.get(emo.replace("\uFE0F", ""));
+                    if (emUrl != null && !emUrl.startsWith("tgs:")) {
+                        ImageView eiv = new ImageView(ChatActivity.this);
+                        eiv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                        int eSz = ThemeManager.dp(ChatActivity.this, 16);
+                        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(eSz, eSz);
+                        if (!cntStr.isEmpty()) elp.rightMargin = ThemeManager.dp(ChatActivity.this, 4);
+                        ApiClient.loadImage(ChatActivity.this, emUrl, true, bmp -> { if (bmp != null) eiv.setImageBitmap(bmp); });
+                        pill.addView(eiv, elp);
+                    } else {
+                        TextView etv = new TextView(ChatActivity.this);
+                        etv.setText(emo);
+                        etv.setTextSize(13);
+                        if (!cntStr.isEmpty()) etv.setPadding(0, 0, ThemeManager.dp(ChatActivity.this, 3), 0);
+                        pill.addView(etv);
+                    }
+
+                    TextView cntTv = null;
+                    if (!cntStr.isEmpty()) {
+                        cntTv = new TextView(ChatActivity.this);
+                        cntTv.setText(cntStr);
+                        cntTv.setTextSize(12);
+                        cntTv.setTextColor(m.out ? 0xFFFFFFFF : ThemeManager.textColor(ChatActivity.this));
+                        pill.addView(cntTv);
+                    }
+
                     LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, -2);
                     plp.rightMargin = ThemeManager.dp(ChatActivity.this, 5);
-                    pill.setOnClickListener(v -> ApiClient.getJson(ChatActivity.this,
-                        "/react?id=" + ApiClient.enc(chatId) + "&msg_id=" + m.id + "&emoji=" + ApiClient.enc(emo),
-                        (c, j, e) -> fetchMessages(false)));
+                    pill.setOnClickListener(v -> triggerReactionWithAnim(rowMsg, emo, pill));
+
+                    if (animThisMsg && emo.equals(animEm)) {
+                        if (animKind > 0) {
+                            pill.setScaleX(0.45f);
+                            pill.setScaleY(0.45f);
+                            pill.post(() -> pill.animate().scaleX(1f).scaleY(1f).setDuration(240)
+                                .setInterpolator(new android.view.animation.OvershootInterpolator(2.1f)).start());
+                        }
+                        if (cntTv != null) {
+                            final TextView fCntTv = cntTv;
+                            fCntTv.setAlpha(1f);
+                            fCntTv.setScaleX(animKind >= 0 ? 1.45f : 0.72f);
+                            fCntTv.setScaleY(animKind >= 0 ? 1.45f : 0.72f);
+                            fCntTv.animate().scaleX(1f).scaleY(1f).setDuration(220)
+                                .setInterpolator(new android.view.animation.OvershootInterpolator(1.8f)).start();
+                        }
+                    }
                     rxRow.addView(pill, plp);
                 }
                 bubble.addView(rxRow);
             }
 
+                        LinearLayout metaRow = new LinearLayout(ChatActivity.this);
+            metaRow.setOrientation(LinearLayout.HORIZONTAL);
+            metaRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
             TextView meta = new TextView(ChatActivity.this);
             String stMark = "";
+            boolean isPendingClock = false;
             if (m.out) {
                 if (m.failed) stMark = " ✕";
-                else if (m.pending || m.uploading) stMark = " 🕒";
+                else if (m.pending || m.uploading) isPendingClock = true;
                 else stMark = m.read ? " ✓✓" : " ✓";
             }
+            int metaColor = m.out ? 0xBBFFFFFF : ThemeManager.subTextColor(ChatActivity.this);
             String edMark = m.edited ? (Strings.isEn(ChatActivity.this) ? "edited " : "изм. ") : "";
             meta.setText(edMark + m.time + stMark);
             meta.setTextSize(10.5f);
-            meta.setGravity(Gravity.END);
-            meta.setTextColor(m.out ? 0xBBFFFFFF : ThemeManager.subTextColor(ChatActivity.this));
-            bubble.addView(meta);
+            meta.setTextColor(metaColor);
+            metaRow.addView(meta);
+            if (isPendingClock) {
+                MetroGlyphView clk = new MetroGlyphView(ChatActivity.this, MetroGlyphView.Glyph.CLOCK, metaColor, 1.3f);
+                int clkSz = ThemeManager.dp(ChatActivity.this, 10);
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(clkSz, clkSz);
+                clp.leftMargin = ThemeManager.dp(ChatActivity.this, 4);
+                metaRow.addView(clk, clp);
+            }
+            bubble.addView(metaRow);
 
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-2, -2);
             if (!m.out && !"private".equals(chatType) && tail == MetroBubbleLayout.TailMode.NONE) {
@@ -3808,15 +4810,51 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
             bubble.setMaximumWidth(Math.round(getResources().getDisplayMetrics().widthPixels * 0.78f));
             row.addView(bubble, blp);
 
-            // Долгое нажатие (свайп влево перехватывается через onInterceptTouchEvent выше)
-            row.setOnClickListener(v -> {
-                if (swActive || swLastDx > 0) return;
-                showMetroContextMenu(v, rowMsg);
-            });
-            row.setOnLongClickListener(v -> {
-                if (swActive || swLastDx > 0) return true;
-                showMetroContextMenu(v, rowMsg);
-                return true;
+            if (msgSelectMode && selectedMsgIds.contains(m.id)) {
+                row.setBackgroundColor(0x330050B3);
+            } else {
+                row.setBackgroundColor(Color.TRANSPARENT);
+            }
+
+            // Одиночный тап — выбор/меню, двойной тап — быстрая реакция, долгое — мультивыбор
+            final android.view.GestureDetector gd = new android.view.GestureDetector(ChatActivity.this,
+                new android.view.GestureDetector.SimpleOnGestureListener() {
+                    @Override public boolean onSingleTapConfirmed(MotionEvent e) {
+                        if (swActive || swLastDx > 0) return true;
+                        if (msgSelectMode) {
+                            toggleMsgSelected(rowMsg.id);
+                        } else {
+                            showMetroContextMenu(row, rowMsg);
+                        }
+                        return true;
+                    }
+                    @Override public boolean onDoubleTap(MotionEvent e) {
+                        if (swActive || swLastDx > 0) return true;
+                        if (msgSelectMode) {
+                            toggleMsgSelected(rowMsg.id);
+                            return true;
+                        }
+                        row.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                        bubble.animate().cancel();
+                        bubble.setScaleX(0.96f);
+                        bubble.setScaleY(0.96f);
+                        bubble.animate().scaleX(1f).scaleY(1f).setDuration(160).setInterpolator(new android.view.animation.OvershootInterpolator(1.6f)).start();
+                        String qr = ThemeManager.getQuickReaction(ChatActivity.this);
+                        triggerReactionWithAnim(rowMsg, qr, null);
+                        return true;
+                    }
+                    @Override public void onLongPress(MotionEvent e) {
+                        if (!swActive && swLastDx <= 0) {
+                            row.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                            msgSelectMode = true;
+                            toggleMsgSelected(rowMsg.id);
+                        }
+                    }
+                });
+            row.setClickable(true);
+            row.setOnTouchListener((v, ev) -> {
+                gd.onTouchEvent(ev);
+                return false;
             });
             if (initialLoadDone && m.id > 0 && animatedIds.add(m.id)) {
                 row.setTranslationY(ThemeManager.dp(ChatActivity.this, 22));
@@ -3982,8 +5020,219 @@ public class ChatActivity extends Activity implements MetroAudioManager.Listener
     }
 
     private CharSequence renderRichHtml(String html) {
-        String fixed = html.replace("<s>", "<strike>").replace("</s>", "</strike>");
-        android.text.Spanned sp = Html.fromHtml(fixed);
+        return renderRichHtml(html, null);
+    }
+
+    private void applyServerReactionsFromReact(MessageItem m, JSONObject j) {
+        if (m == null || j == null) return;
+        JSONArray rx = j.optJSONArray("reactions");
+        if (rx == null) return;
+        java.util.List<String> nextList = new java.util.ArrayList<>();
+        for (int i = 0; i < rx.length(); i++) {
+            JSONObject ro = rx.optJSONObject(i);
+            if (ro != null) nextList.add(ro.optString("emoji") + " " + ro.optInt("count", 1));
+        }
+        if (nextList.equals(m.reactions)) return;
+        m.reactions.clear();
+        m.reactions.addAll(nextList);
+        if (adapter != null) adapter.notifyDataSetChanged();
+    }
+
+    private void triggerReactionWithAnim(final MessageItem m, final String rawEmoji, final View pillToShrink) {
+        if (m == null || rawEmoji == null || rawEmoji.isEmpty()) return;
+        final String emoji = rawEmoji.replace("\uFE0F", "");
+        pendingReactionMsgId = m.id;
+        pendingReactionUntilMs = System.currentTimeMillis() + 2500L;
+        int foundIdx = -1;
+        int curCount = 0;
+        for (int i = 0; i < m.reactions.size(); i++) {
+            String[] parts = m.reactions.get(i).split(" ");
+            if (parts.length > 0 && parts[0].replace("\uFE0F", "").equals(emoji)) {
+                foundIdx = i;
+                try { curCount = parts.length > 1 ? Integer.parseInt(parts[1]) : 1; } catch (Exception ignored) { curCount = 1; }
+                break;
+            }
+        }
+        if (foundIdx >= 0 && curCount <= 1 && pillToShrink != null) {
+            final int rmIdx = foundIdx;
+            pillToShrink.animate().cancel();
+            pillToShrink.animate().scaleX(0.2f).scaleY(0.2f).alpha(0f).setDuration(170)
+                .withEndAction(() -> {
+                    if (rmIdx < m.reactions.size()) m.reactions.remove(rmIdx);
+                    if (adapter != null) adapter.notifyDataSetChanged();
+                    ApiClient.getJson(ChatActivity.this,
+                        "/react?id=" + ApiClient.enc(chatId) + "&msg_id=" + m.id + "&emoji=" + ApiClient.enc(emoji),
+                        (c, j, e) -> {
+                            pendingReactionUntilMs = 0L;
+                            if (c == 200 && j != null && j.has("reactions")) applyServerReactionsFromReact(m, j);
+                        });
+                }).start();
+            return;
+        }
+        if (foundIdx >= 0) {
+            if (curCount > 1) {
+                m.reactions.set(foundIdx, emoji + " " + (curCount - 1));
+                animateReactionKind = -1;
+            } else {
+                m.reactions.remove(foundIdx);
+                animateReactionKind = -1;
+            }
+        } else {
+            m.reactions.add(emoji + " 1");
+            animateReactionKind = 1;
+        }
+        animateReactionMsgId = m.id;
+        animateReactionEmoji = emoji;
+        if (adapter != null) adapter.notifyDataSetChanged();
+        ApiClient.getJson(ChatActivity.this,
+            "/react?id=" + ApiClient.enc(chatId) + "&msg_id=" + m.id + "&emoji=" + ApiClient.enc(emoji),
+            (c, j, e) -> {
+                pendingReactionUntilMs = 0L;
+                if (c == 200 && j != null && j.has("reactions")) applyServerReactionsFromReact(m, j);
+            });
+    }
+
+    private void loadTelegramEmojiMap() {
+        if (!tgEmojiMap.isEmpty()) return;
+        ApiClient.getJson(this, "/get_emoji_map", (c, j, e) -> {
+            if (c == 200 && j != null) {
+                java.util.Iterator<String> it = j.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    String v = j.optString(k, "");
+                    if (!k.isEmpty() && !v.isEmpty()) tgEmojiMap.put(k, v);
+                }
+                if (adapter != null) adapter.notifyDataSetChanged();
+            }
+        });
+    }
+
+    private void applyTelegramEmojiSpansToEditable(final android.text.Editable ed) {
+        if (ed == null || ed.length() == 0 || tgEmojiMap.isEmpty()) return;
+        android.text.style.ImageSpan[] oldSpans = ed.getSpans(0, ed.length(), android.text.style.ImageSpan.class);
+        if (oldSpans != null) {
+            for (android.text.style.ImageSpan sp : oldSpans) ed.removeSpan(sp);
+        }
+        String str = ed.toString();
+        final int emSz = ThemeManager.dp(this, 19);
+        int i = 0;
+        while (i < str.length()) {
+            int cp = str.codePointAt(i);
+            int len = Character.charCount(cp);
+            if (cp >= 0x2600) {
+                int end = i + len;
+                if (end < str.length() && str.charAt(end) == '\uFE0F') end++;
+                String sub = str.substring(i, end);
+                String url = tgEmojiMap.get(sub);
+                if (url == null) url = tgEmojiMap.get(sub.replace("\uFE0F", ""));
+                if (url != null) {
+                    final boolean isTgs = url.startsWith("tgs:");
+                    final String realUrl = isTgs ? url.substring(4) : url;
+                    final String cKey = isTgs ? ("tgs_frame_" + realUrl) : realUrl;
+                    android.graphics.Bitmap bmp = com.metrogram.app.util.DiskCacheManager.get(this).getMem(cKey);
+                    if (bmp != null) {
+                        android.graphics.drawable.BitmapDrawable bd = new android.graphics.drawable.BitmapDrawable(getResources(), bmp);
+                        bd.setBounds(0, 0, emSz, emSz);
+                        ed.setSpan(new android.text.style.ImageSpan(bd, android.text.style.ImageSpan.ALIGN_BOTTOM), i, end, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    } else if (!isTgs) {
+                        ApiClient.loadImage(this, realUrl, true, loaded -> {
+                            if (loaded != null && msgInput != null) applyTelegramEmojiSpansToEditable(msgInput.getText());
+                        });
+                    }
+                    i = end;
+                    continue;
+                }
+            }
+            i += len;
+        }
+    }
+
+    private static boolean hasEmojiChars(String txt) {
+        if (txt == null) return false;
+        for (int i = 0; i < txt.length(); ) {
+            int cp = txt.codePointAt(i);
+            if (cp >= 0x2600) return true;
+            i += Character.charCount(cp);
+        }
+        return false;
+    }
+
+    private String injectTelegramEmojisIntoHtml(String html) {
+        if (tgEmojiMap.isEmpty() || html == null || html.isEmpty()) return html;
+        StringBuilder sb = new StringBuilder(html.length() + 32);
+        boolean inTag = false;
+        int i = 0;
+        while (i < html.length()) {
+            char ch = html.charAt(i);
+            if (ch == '<') { inTag = true; sb.append(ch); i++; continue; }
+            if (ch == '>') { inTag = false; sb.append(ch); i++; continue; }
+            if (inTag) { sb.append(ch); i++; continue; }
+            int cp = html.codePointAt(i);
+            int len = Character.charCount(cp);
+            if (cp >= 0x2600) {
+                int end = i + len;
+                if (end < html.length() && html.charAt(end) == '\uFE0F') end++;
+                String sub = html.substring(i, end);
+                String url = tgEmojiMap.get(sub);
+                if (url == null) url = tgEmojiMap.get(sub.replace("\uFE0F", ""));
+                if (url != null) {
+                    sb.append("<img src=\"").append(url).append("\"/>");
+                    i = end;
+                    continue;
+                }
+            }
+            sb.append(html, i, i + len);
+            i += len;
+        }
+        return sb.toString();
+    }
+
+    private CharSequence renderRichHtml(final String html, final TextView targetTv) {
+        String fixed = injectTelegramEmojisIntoHtml(html.replace("<s>", "<strike>").replace("</s>", "</strike>"));
+        final int emSz = ThemeManager.dp(this, 20);
+        Html.ImageGetter ig = source -> {
+            if (source == null || source.isEmpty()) return null;
+            final boolean isTgs = source.startsWith("tgs:");
+            final String realSrc = isTgs ? source.substring(4) : source;
+            final String cacheKey = isTgs ? ("tgs_frame_" + realSrc) : realSrc;
+            android.graphics.Bitmap bmp = com.metrogram.app.util.DiskCacheManager.get(this).getMem(cacheKey);
+            if (bmp != null) {
+                android.graphics.drawable.BitmapDrawable bd = new android.graphics.drawable.BitmapDrawable(getResources(), bmp);
+                bd.setBounds(0, 0, emSz, emSz);
+                return bd;
+            }
+            if (isTgs) {
+                ApiClient.downloadToCache(this, realSrc, ".tgs", f -> {
+                    if (f == null || !f.exists()) return;
+                    TGS_POOL.execute(() -> {
+                        try (java.util.zip.GZIPInputStream gz = new java.util.zip.GZIPInputStream(new java.io.FileInputStream(f))) {
+                            com.airbnb.lottie.LottieResult<com.airbnb.lottie.LottieComposition> lr =
+                                com.airbnb.lottie.LottieCompositionFactory.fromJsonInputStreamSync(gz, realSrc);
+                            if (lr != null && lr.getValue() != null) {
+                                com.airbnb.lottie.LottieDrawable ld = new com.airbnb.lottie.LottieDrawable();
+                                ld.setComposition(lr.getValue());
+                                int sz = 64;
+                                ld.setBounds(0, 0, sz, sz);
+                                android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(sz, sz, android.graphics.Bitmap.Config.ARGB_8888);
+                                ld.draw(new android.graphics.Canvas(b));
+                                com.metrogram.app.util.DiskCacheManager.get(this).putMem(cacheKey, b);
+                                if (targetTv != null) targetTv.post(() -> targetTv.setText(renderRichHtml(html, null)));
+                            }
+                        } catch (Throwable ignored) {}
+                    });
+                });
+            } else {
+                ApiClient.loadImage(this, realSrc, true, loaded -> {
+                    if (loaded != null && targetTv != null) {
+                        targetTv.post(() -> targetTv.setText(renderRichHtml(html, null)));
+                    }
+                });
+            }
+            android.graphics.drawable.ColorDrawable ph = new android.graphics.drawable.ColorDrawable(0x00000000);
+            ph.setBounds(0, 0, emSz, emSz);
+            return ph;
+        };
+        android.text.Spanned sp = Html.fromHtml(fixed, ig, null);
         android.text.SpannableStringBuilder ssb = new android.text.SpannableStringBuilder(sp);
         android.text.style.URLSpan[] spans = ssb.getSpans(0, ssb.length(), android.text.style.URLSpan.class);
         if (spans != null) {

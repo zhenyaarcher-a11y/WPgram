@@ -105,6 +105,10 @@ public class ChatSettingsActivity extends Activity {
         alp.topMargin = ThemeManager.dp(this, 6);
         box.addView(attachPosToggle, alp);
 
+        String qrTitle = Strings.isEn(this) ? "Quick reaction (double tap)" : "Быстрая реакция (двойной тап)";
+        String curQr = ThemeManager.getQuickReaction(this);
+        box.addView(makeSettingRow(qrTitle, curQr, v -> showQuickReactionPicker()));
+
         sv.addView(box);
         root.addView(sv, new LinearLayout.LayoutParams(-1, -1));
         setContentView(root);
@@ -129,5 +133,52 @@ public class ChatSettingsActivity extends Activity {
         }
         row.setOnClickListener(l);
         return row;
+    }
+    private void showQuickReactionPicker() {
+        final String[] list = {"👍", "❤️", "🔥", "😂", "😮", "😢", "👏", "🎉", "🤩", "💯", "🙏", "💔"};
+        final LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(ThemeManager.dp(this, 14), ThemeManager.dp(this, 10), ThemeManager.dp(this, 14), ThemeManager.dp(this, 10));
+        final android.app.AlertDialog dlg = ThemeManager.alert(this)
+            .setTitle(Strings.isEn(this) ? "Quick reaction" : "Быстрая реакция")
+            .setView(wrap)
+            .setNegativeButton(Strings.get(this, "cancel"), null)
+            .create();
+        com.metrogram.app.net.ApiClient.getJson(this, "/get_emoji_map", (c, j, e) -> {
+            LinearLayout row = null;
+            int cellSz = ThemeManager.dp(this, 46);
+            String cur = ThemeManager.getQuickReaction(this);
+            for (int i = 0; i < list.length; i++) {
+                if (i % 4 == 0) {
+                    row = new LinearLayout(this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    wrap.addView(row);
+                }
+                final String em = list[i];
+                String url = (c == 200 && j != null) ? j.optString(em, j.optString(em.replace("\uFE0F", ""), "")) : "";
+                View cell;
+                if (!url.isEmpty() && !url.startsWith("tgs:")) {
+                    android.widget.ImageView iv = new android.widget.ImageView(this);
+                    iv.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+                    iv.setPadding(ThemeManager.dp(this, 6), ThemeManager.dp(this, 6), ThemeManager.dp(this, 6), ThemeManager.dp(this, 6));
+                    com.metrogram.app.net.ApiClient.loadImage(this, url, true, bmp -> { if (bmp != null) iv.setImageBitmap(bmp); });
+                    cell = iv;
+                } else {
+                    TextView tv = new TextView(this);
+                    tv.setText(em);
+                    tv.setTextSize(24);
+                    tv.setGravity(Gravity.CENTER);
+                    cell = tv;
+                }
+                if (em.equals(cur)) cell.setBackgroundColor(ThemeManager.getAccentColor(this));
+                cell.setOnClickListener(v -> {
+                    ThemeManager.setQuickReaction(this, em);
+                    dlg.dismiss();
+                    recreate();
+                });
+                row.addView(cell, new LinearLayout.LayoutParams(0, cellSz, 1f));
+            }
+        });
+        dlg.show();
     }
 }

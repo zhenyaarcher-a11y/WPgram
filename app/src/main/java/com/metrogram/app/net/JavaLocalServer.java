@@ -15,7 +15,7 @@ import java.util.concurrent.*;
 public class JavaLocalServer {
     private static volatile boolean running = false;
     private static TdLibEngine td;
-    private static final ExecutorService POOL = Executors.newCachedThreadPool();
+    private static final ExecutorService POOL = Executors.newFixedThreadPool(8);
 
     public static synchronized void start(File filesDir, int port) throws IOException {
         if (running) return;
@@ -28,7 +28,7 @@ public class JavaLocalServer {
                 try {
                     final Socket sock = ss.accept();
                     POOL.execute(() -> handleClient(sock));
-                } catch (Exception ignored) {}
+                } catch (Throwable ignored) {}
             }
         });
         srv.setDaemon(true);
@@ -97,7 +97,29 @@ public class JavaLocalServer {
                             vList.add(it.optBoolean("video", false));
                         }
                     }
-                    td.sendAlbum(cid, parseLong(req.optString("thread_id", "0")), fList, vList, caption, req.optInt("ttl", 0));
+                    td.sendAlbum(cid, parseLong(req.optString("thread_id", "0")), fList, vList, caption, req.optInt("ttl", 0), req.optLong("reply_to_id", 0L));
+                    sendJson(out, 200, "{\"ok\":true}");
+                } catch (Exception ex) {
+                    sendJson(out, 400, new JSONObject().put("error", ex.getMessage()).toString());
+                }
+                return;
+            }
+            if ("POST".equalsIgnoreCase(method) && ("/batch_delete_chats".equals(path) || "/batch_pin_chats".equals(path) || "/batch_read_chats".equals(path)) && contentLen > 0) {
+                byte[] body = new byte[contentLen];
+                int off = 0, n;
+                while (off < contentLen && (n = rawIn.read(body, off, contentLen - off)) > 0) off += n;
+                try {
+                    JSONObject req = new JSONObject(new String(body, "UTF-8"));
+                    JSONArray cids = req.optJSONArray("cids");
+                    if (cids != null) {
+                        for (int i = 0; i < cids.length(); i++) {
+                            long cid = parseLong(cids.optString(i));
+                            if (cid == 0) continue;
+                            if ("/batch_delete_chats".equals(path)) td.deleteChat(cid);
+                            else if ("/batch_pin_chats".equals(path)) td.togglePinChat(cid);
+                            else if ("/batch_read_chats".equals(path)) td.markChatAsRead(cid);
+                        }
+                    }
                     sendJson(out, 200, "{\"ok\":true}");
                 } catch (Exception ex) {
                     sendJson(out, 400, new JSONObject().put("error", ex.getMessage()).toString());
@@ -118,7 +140,7 @@ public class JavaLocalServer {
                 File tmp = File.createTempFile("up_", ext);
                 extractMultipartFile(body, contentType, tmp);
                 try {
-                    td.sendMedia(parseLong(params.get("id")), parseLong(params.get("thread_id")), tmp, kind, (int) parseLong(params.get("dur")));
+                    td.sendMedia(parseLong(params.get("id")), parseLong(params.get("thread_id")), tmp, kind, (int) parseLong(params.get("dur")), parseLong(params.get("reply_to_id")));
                     sendJson(out, 200, "{\"ok\":true}");
                 } catch (Exception ex) {
                     sendJson(out, 400, new JSONObject().put("error", ex.getMessage()).toString());
@@ -211,6 +233,17 @@ public class JavaLocalServer {
                 sendJson(out, 200, "{\"ok\":true}");
             } else if ("/get_stickers".equals(path)) {
                 sendJson(out, 200, td.getStickers().toString());
+            } else if ("/get_emoji_map".equals(path)) {
+                sendJson(out, 200, td.getEmojiMap().toString());
+            } else if ("/get_emoji_packs".equals(path)) {
+                sendJson(out, 200, td.getEmojiPacks().toString());
+            } else if ("/get_emoji_pack_items".equals(path)) {
+                sendJson(out, 200, td.getEmojiPackItems(parseLong(params.get("id"))).toString());
+            } else if ("/get_sticker_set_info".equals(path)) {
+                sendJson(out, 200, td.getStickerSetInfo(parseLong(params.get("id"))).toString());
+            } else if ("/toggle_sticker_set".equals(path)) {
+                td.toggleStickerSet(parseLong(params.get("id")), "1".equals(params.get("install")));
+                sendJson(out, 200, "{\"ok\":true}");
             } else if ("/get_sticker_pack".equals(path)) {
                 JSONObject o = new JSONObject();
                 o.put("stickers", td.getStickerPack(parseLong(params.get("id"))));
@@ -221,6 +254,13 @@ public class JavaLocalServer {
             } else if ("/avatar".equals(path)) {
                 File f = td.downloadChatAvatar(parseLong(params.get("id")));
                 serveFile(out, f, "image/jpeg");
+            } else if ("/recent_inline_bots".equals(path)) {
+                JSONObject o = new JSONObject();
+                o.put("bots", td.getRecentInlineBots());
+                sendJson(out, 200, o.toString());
+            } else if ("/create_chat".equals(path)) {
+                JSONObject o = td.createGroupOrChannel(params.get("title"), params.get("desc"), "1".equals(params.get("channel")), params.get("members"));
+                sendJson(out, 200, o.toString());
             } else if ("/inline_bot_query".equals(path)) {
                 JSONObject res = td.getInlineBotResults(parseLong(params.get("cid")), params.get("bot"), params.get("q"));
                 sendJson(out, 200, res.toString());
@@ -248,6 +288,9 @@ public class JavaLocalServer {
                 }
             } else if ("/get_mentions".equals(path)) {
                 sendJson(out, 200, td.getMentions(parseLong(params.get("id"))).toString());
+            } else if ("/close_chat".equals(path)) {
+                td.closeChat(parseLong(params.get("id")));
+                sendJson(out, 200, "{\"ok\":true}");
             } else if ("/read_mention".equals(path)) {
                 td.readMention(parseLong(params.get("id")), parseLong(params.get("msg_id")));
                 sendJson(out, 200, "{\"ok\":true}");
@@ -262,8 +305,7 @@ public class JavaLocalServer {
             } else if ("/get_pinned".equals(path)) {
                 sendJson(out, 200, td.getPinned(parseLong(params.get("id"))).toString());
             } else if ("/react".equals(path)) {
-                td.toggleReaction(parseLong(params.get("id")), parseLong(params.get("msg_id")), params.get("emoji"));
-                sendJson(out, 200, "{\"ok\":true}");
+                sendJson(out, 200, td.toggleReaction(parseLong(params.get("id")), parseLong(params.get("msg_id")), params.get("emoji")).toString());
             } else if ("/pin_message".equals(path)) {
                 td.pinMessage(parseLong(params.get("id")), parseLong(params.get("msg_id")));
                 sendJson(out, 200, "{\"ok\":true}");
@@ -273,18 +315,26 @@ public class JavaLocalServer {
             } else if ("/delete_message".equals(path)) {
                 td.deleteMessage(parseLong(params.get("id")), parseLong(params.get("msg_id")));
                 sendJson(out, 200, "{\"ok\":true}");
+            } else if ("/delete_messages".equals(path)) {
+                td.deleteMessages(parseLong(params.get("id")), params.get("msg_ids"));
+                sendJson(out, 200, "{\"ok\":true}");
             } else if ("/clear_history".equals(path)) {
                 td.clearHistory(parseLong(params.get("id")));
                 sendJson(out, 200, "{\"ok\":true}");
             } else if ("/delete_chat".equals(path)) {
                 td.deleteChat(parseLong(params.get("id")));
                 sendJson(out, 200, "{\"ok\":true}");
+            } else if ("/storage_stats".equals(path)) {
+                sendJson(out, 200, td.getStorageStats().toString());
+            } else if ("/clear_cache".equals(path)) {
+                sendJson(out, 200, td.clearCache().toString());
             } else if ("/search_in_chat".equals(path)) {
                 JSONObject o = new JSONObject();
                 o.put("matches", td.searchInChat(parseLong(params.get("id")), params.get("q")));
                 sendJson(out, 200, o.toString());
             } else if ("/forward_message".equals(path)) {
-                td.forwardMessages(parseLong(params.get("from_id")), parseLong(params.get("msg_id")), params.get("to_ids"), params.get("comment"));
+                String mids = params.containsKey("msg_ids") ? params.get("msg_ids") : params.get("msg_id");
+                td.forwardMessages(parseLong(params.get("from_id")), mids, params.get("to_ids"), params.get("comment"));
                 sendJson(out, 200, "{\"ok\":true}");
             } else if ("/global_search".equals(path)) {
                 sendJson(out, 200, td.globalSearch(params.get("q")).toString());

@@ -28,6 +28,7 @@ import java.util.Set;
 public class ForwardActivity extends Activity {
     private String fromCid;
     private long msgId;
+    private String msgIds;
     private final List<String[]> chats = new ArrayList<>();
     private final Set<String> selectedCids = new HashSet<>();
     private FwdAdapter adapter;
@@ -39,6 +40,8 @@ public class ForwardActivity extends Activity {
         ThemeManager.applyWindowBars(this);
         fromCid = getIntent().getStringExtra("from_cid");
         msgId = getIntent().getLongExtra("msg_id", 0);
+        msgIds = getIntent().getStringExtra("msg_ids");
+        if (msgIds == null || msgIds.isEmpty()) msgIds = String.valueOf(msgId);
 
         RelativeLayout root = new RelativeLayout(this);
         root.setBackgroundColor(ThemeManager.bgColor(this));
@@ -138,7 +141,7 @@ public class ForwardActivity extends Activity {
         }
         String comment = commentInput.getText().toString().trim();
         String url = "/forward_message?from_id=" + ApiClient.enc(fromCid)
-            + "&msg_id=" + msgId
+            + "&msg_ids=" + ApiClient.enc(msgIds)
             + "&to_ids=" + ApiClient.enc(sb.toString())
             + "&comment=" + ApiClient.enc(comment);
         ApiClient.getJson(this, url, (c, j, e) -> {

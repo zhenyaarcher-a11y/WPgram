@@ -22,8 +22,8 @@ import java.util.concurrent.Executors;
 
 public class ApiClient {
     private static final String PREFS = "metrogram_net";
-    private static final ExecutorService POOL = Executors.newCachedThreadPool();
-    private static final ExecutorService IMG_POOL = Executors.newFixedThreadPool(10);
+    private static final ExecutorService POOL = Executors.newFixedThreadPool(6);
+    private static final ExecutorService IMG_POOL = Executors.newFixedThreadPool(6);
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     public interface JsonCallback {
@@ -287,11 +287,17 @@ public class ApiClient {
                         while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
                         is.close();
                         byte[] raw = bos.toByteArray();
-                        if (useCache) DiskCacheManager.get(ctx).put(pathAndQuery, raw);
-                        bmp = BitmapFactory.decodeByteArray(raw, 0, raw.length);
+                        int maxDim = (pathAndQuery.startsWith("/sticker_pack_thumb") || pathAndQuery.startsWith("/avatar")) ? 144 : 768;
+                        if (useCache) {
+                            DiskCacheManager.get(ctx).put(pathAndQuery, raw, maxDim);
+                            bmp = DiskCacheManager.get(ctx).getMem(pathAndQuery);
+                        }
+                        if (bmp == null) {
+                            bmp = DiskCacheManager.decodeSampled(raw, maxDim);
+                        }
                     }
                     conn.disconnect();
-                } catch (Exception ignored) {}
+                } catch (Throwable ignored) {}
             }
             final Bitmap res = bmp;
             MAIN.post(() -> { if (cb != null) cb.onBitmap(res); });

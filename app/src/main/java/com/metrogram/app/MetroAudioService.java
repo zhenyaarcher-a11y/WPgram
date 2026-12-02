@@ -126,6 +126,7 @@ public class MetroAudioService extends Service {
         b.setContentTitle(t.title)
          .setContentText(sub)
          .setSmallIcon(isPlaying ? android.R.drawable.ic_media_play : android.R.drawable.ic_media_pause)
+         .setGroup("wpgram_group_audio")
          .setContentIntent(contentPi)
          .setOngoing(isPlaying)
          .setOnlyAlertOnce(true)

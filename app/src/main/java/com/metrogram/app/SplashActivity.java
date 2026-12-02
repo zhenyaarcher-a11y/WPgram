@@ -23,6 +23,31 @@ public class SplashActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        final java.io.File crashFile = new java.io.File(getFilesDir(), "last_crash.txt");
+        final Thread.UncaughtExceptionHandler prevH = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
+            try {
+                java.io.StringWriter sw = new java.io.StringWriter();
+                e.printStackTrace(new java.io.PrintWriter(sw));
+                java.io.FileOutputStream fos = new java.io.FileOutputStream(crashFile);
+                fos.write(sw.toString().getBytes("UTF-8"));
+                fos.close();
+            } catch (Throwable ignored) {}
+            if (prevH != null) prevH.uncaughtException(t, e);
+        });
+        if (crashFile.exists()) {
+            try {
+                java.io.FileInputStream fis = new java.io.FileInputStream(crashFile);
+                byte[] b = new byte[(int) Math.min(4096, crashFile.length())];
+                int n = fis.read(b);
+                fis.close();
+                crashFile.delete();
+                if (n > 0) {
+                    final String trace = new String(b, 0, n, "UTF-8");
+                    android.widget.Toast.makeText(this, trace.split("\n")[0], android.widget.Toast.LENGTH_LONG).show();
+                }
+            } catch (Throwable ignored) {}
+        }
         ThemeManager.applyWindowBars(this);
         startMs = System.currentTimeMillis();
 

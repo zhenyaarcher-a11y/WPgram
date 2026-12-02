@@ -58,8 +58,15 @@ public class MainActivity extends Activity {
     private boolean selectMode = false;
     private final Set<String> selectedIds = new HashSet<>();
 
-    private MetroCircleButton btnSearch, btnActionDynamic;
+    private MetroCircleButton btnSearch, btnActionDynamic, btnCreate;
+    private LinearLayout bottomBar, bottomNormalRow, bottomSelectRow;
+    private boolean lastSelectModeUi = false;
     private int currentPage = 0;
+    private boolean isTabletMode = false;
+    private String activeSplitTitle = "", activeSplitType = "private";
+    private android.app.LocalActivityManager localActMgr;
+    private android.widget.FrameLayout tabletChatPane;
+    private String activeSplitCid = "";
 
     // Profile views
     private ImageView myProfAvatar;
@@ -79,10 +86,18 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        isTabletMode = ThemeManager.isSplitScreen(this);
+        if (!ThemeManager.isTablet(this)) {
+            setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        } else {
+            localActMgr = new android.app.LocalActivityManager(this, true);
+            localActMgr.dispatchCreate(savedInstanceState);
+        }
         com.metrogram.app.net.TdLibEngine.isEnglish = Strings.isEn(this);
         lastThemeKey = ThemeManager.isLight(this) + ":" + ThemeManager.getAccentHex(this) + ":" + ThemeManager.getLang(this) + ":" + ThemeManager.getUiScale(this);
         buildUi();
         requestRuntimePermissions();
+        com.metrogram.app.util.UpdateChecker.check(this, false);
         try { if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(new Intent(this, MetrogramNotifyService.class)); else startService(new Intent(this, MetrogramNotifyService.class)); } catch (Exception ignored) {}
     }
 
@@ -118,6 +133,9 @@ public class MainActivity extends Activity {
             return;
         }
         ThemeManager.applyWindowBars(this);
+        if (localActMgr != null) {
+            try { localActMgr.dispatchResume(); } catch (Exception ignored) {}
+        }
         applyThemeAndLabels();
         loadCachedHome();
         loadHomeData();
@@ -127,9 +145,51 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        boolean nextSplit = ThemeManager.isSplitScreen(this);
+        if (nextSplit != isTabletMode) {
+            isTabletMode = nextSplit;
+            if (!isTabletMode && localActMgr != null && localActMgr.getCurrentActivity() != null) {
+                try { localActMgr.destroyActivity("active_chat", true); } catch (Exception ignored) {}
+            }
+            String prevCid = activeSplitCid;
+            activeSplitCid = "";
+            buildUi();
+            applyThemeAndLabels();
+            if (isTabletMode && !prevCid.isEmpty()) {
+                openChatInSplitPane(prevCid, activeSplitTitle, activeSplitType);
+            }
+        }
+    }
+
+    @Override
     protected void onPause() {
         handler.removeCallbacks(pollTask);
+        if (localActMgr != null) {
+            try { localActMgr.dispatchPause(isFinishing()); } catch (Exception ignored) {}
+        }
         super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (localActMgr != null) {
+            try { localActMgr.dispatchDestroy(isFinishing()); } catch (Exception ignored) {}
+        }
+        super.onDestroy();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (localActMgr != null) {
+            Activity cur = localActMgr.getCurrentActivity();
+            if (cur instanceof ChatActivity) {
+                ((ChatActivity) cur).onActivityResult(requestCode, resultCode, data);
+                return;
+            }
+        }
+        super.onActivityResult(requestCode, resultCode, data);
     }
 
     private void buildUi() {
@@ -161,11 +221,6 @@ public class MainActivity extends Activity {
         selCountTv.setTextSize(22);
         selCountTv.setTextColor(ThemeManager.getAccentColor(this));
         selectionBar.addView(selCountTv, new LinearLayout.LayoutParams(0, -2, 1f));
-
-        selectionBar.addView(makeSelBtn("PIN", v -> batchAction("/batch_pin_chats")));
-        selectionBar.addView(makeSelBtn("✓✓", v -> batchAction("/batch_read_chats")));
-        selectionBar.addView(makeSelBtn("DEL", v -> confirmDeleteBatch()));
-        selectionBar.addView(makeSelBtn("✕", v -> exitSelectMode()));
         header.addView(selectionBar);
 
         pivotHeaderScroll = new HorizontalScrollView(this);
@@ -182,7 +237,7 @@ public class MainActivity extends Activity {
             tv.setTextSize(32);
             tv.setSingleLine(true);
             tv.setMaxLines(1);
-            tv.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+            tv.setTypeface(ThemeManager.lightTypeface());
             tv.setPadding(0, 0, ThemeManager.dp(this, 20), 0);
             tv.setOnClickListener(v -> pivotView.setCurrentPage(idx, true));
             tabHeaders[i] = tv;
@@ -199,11 +254,15 @@ public class MainActivity extends Activity {
         root.addView(header, hlp);
 
         // Нижняя серая панель WP8 AppBar (44dp)
-        LinearLayout bottomBar = new LinearLayout(this);
+        bottomBar = new LinearLayout(this);
         bottomBar.setId(ThemeManager.genId());
         bottomBar.setOrientation(LinearLayout.HORIZONTAL);
         bottomBar.setGravity(Gravity.CENTER);
         bottomBar.setBackgroundColor(ThemeManager.barColor(this));
+
+        bottomNormalRow = new LinearLayout(this);
+        bottomNormalRow.setOrientation(LinearLayout.HORIZONTAL);
+        bottomNormalRow.setGravity(Gravity.CENTER);
 
         int bSz = ThemeManager.dp(this, 32);
         btnSearch = new MetroCircleButton(this, MetroCircleButton.IconType.SEARCH);
@@ -218,8 +277,26 @@ public class MainActivity extends Activity {
         blp2.leftMargin = ThemeManager.dp(this, 12);
         blp2.rightMargin = ThemeManager.dp(this, 12);
 
-        bottomBar.addView(btnSearch, blp1);
-        bottomBar.addView(btnActionDynamic, blp2);
+        btnCreate = new MetroCircleButton(this, MetroCircleButton.IconType.ADD);
+        btnCreate.setOnClickListener(v -> startActivity(new Intent(this, CreateChatActivity.class)));
+        LinearLayout.LayoutParams blp3 = new LinearLayout.LayoutParams(bSz, bSz);
+        blp3.leftMargin = ThemeManager.dp(this, 12);
+        blp3.rightMargin = ThemeManager.dp(this, 12);
+
+        bottomNormalRow.addView(btnSearch, blp1);
+        bottomNormalRow.addView(btnCreate, blp3);
+        bottomNormalRow.addView(btnActionDynamic, blp2);
+        bottomBar.addView(bottomNormalRow, new LinearLayout.LayoutParams(-1, -1));
+
+        bottomSelectRow = new LinearLayout(this);
+        bottomSelectRow.setOrientation(LinearLayout.HORIZONTAL);
+        bottomSelectRow.setGravity(Gravity.CENTER);
+        bottomSelectRow.setVisibility(View.GONE);
+        bottomSelectRow.addView(makeSelIconBtn(MetroCircleButton.IconType.PIN, v -> batchAction("/batch_pin_chats")));
+        bottomSelectRow.addView(makeSelIconBtn(MetroCircleButton.IconType.MARK_READ, v -> batchAction("/batch_read_chats")));
+        bottomSelectRow.addView(makeSelIconBtn(MetroCircleButton.IconType.DELETE, v -> confirmDeleteBatch()));
+        bottomSelectRow.addView(makeSelIconBtn(MetroCircleButton.IconType.CLOSE, v -> exitSelectMode()));
+        bottomBar.addView(bottomSelectRow, new LinearLayout.LayoutParams(-1, -1));
 
         RelativeLayout.LayoutParams bblp = new RelativeLayout.LayoutParams(-1, ThemeManager.dp(this, 44));
         bblp.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
@@ -266,15 +343,93 @@ public class MainActivity extends Activity {
         RelativeLayout.LayoutParams hldlp = new RelativeLayout.LayoutParams(ThemeManager.dp(this, 36), ThemeManager.dp(this, 36));
         hldlp.addRule(RelativeLayout.CENTER_IN_PARENT);
         root.addView(homeLoader, hldlp);
-        setContentView(root);
+        if (isTabletMode) {
+            LinearLayout split = new LinearLayout(this);
+            split.setOrientation(LinearLayout.HORIZONTAL);
+            split.setBackgroundColor(ThemeManager.bgColor(this));
+            int scrW = getResources().getDisplayMetrics().widthPixels;
+            int scrH = getResources().getDisplayMetrics().heightPixels;
+            int minSide = Math.max(scrW, scrH);
+            int leftW = Math.max(ThemeManager.dp(this, 310), Math.min(ThemeManager.dp(this, 410), Math.round(minSide * 0.34f)));
+            split.addView(root, new LinearLayout.LayoutParams(leftW, -1));
+
+            View div = new View(this);
+            div.setBackgroundColor(ThemeManager.borderColor(this));
+            split.addView(div, new LinearLayout.LayoutParams(Math.max(1, ThemeManager.dp(this, 1)), -1));
+
+            tabletChatPane = new android.widget.FrameLayout(this);
+            tabletChatPane.setBackgroundColor(ThemeManager.bgColor(this));
+            showTabletEmptyState();
+            split.addView(tabletChatPane, new LinearLayout.LayoutParams(0, -1, 1f));
+            setContentView(split);
+        } else {
+            setContentView(root);
+        }
     }
 
-    private TextView makeSelBtn(String txt, View.OnClickListener l) {
-        TextView b = new TextView(this);
-        b.setText(txt);
-        b.setTextSize(13);
-        b.setTextColor(ThemeManager.textColor(this));
-        b.setPadding(ThemeManager.dp(this, 10), ThemeManager.dp(this, 6), ThemeManager.dp(this, 10), ThemeManager.dp(this, 6));
+    private void showTabletEmptyState() {
+        if (tabletChatPane == null) return;
+        tabletChatPane.removeAllViews();
+        LinearLayout emptyBox = new LinearLayout(this);
+        emptyBox.setOrientation(LinearLayout.VERTICAL);
+        emptyBox.setGravity(Gravity.CENTER);
+        TextView t1 = new TextView(this);
+        t1.setText("WPGRAM");
+        t1.setTextSize(26);
+        t1.setTypeface(ThemeManager.lightTypeface());
+        t1.setTextColor(ThemeManager.getAccentColor(this));
+        t1.setGravity(Gravity.CENTER);
+        TextView t2 = new TextView(this);
+        t2.setText(Strings.isEn(this) ? "Select a chat to start messaging" : "Выберите чат слева");
+        t2.setTextSize(15);
+        t2.setTextColor(ThemeManager.subTextColor(this));
+        t2.setGravity(Gravity.CENTER);
+        t2.setPadding(0, ThemeManager.dp(this, 8), 0, 0);
+        emptyBox.addView(t1);
+        emptyBox.addView(t2);
+        tabletChatPane.addView(emptyBox, new android.widget.FrameLayout.LayoutParams(-1, -1));
+    }
+
+    private void openChatInSplitPane(String cid, String title, String type) {
+        if (tabletChatPane == null || localActMgr == null) return;
+        if (cid.equals(activeSplitCid) && tabletChatPane.getChildCount() > 0 && localActMgr.getCurrentActivity() instanceof ChatActivity) {
+            return;
+        }
+        activeSplitCid = cid;
+        activeSplitTitle = title;
+        activeSplitType = type;
+        try {
+            if (localActMgr.getCurrentActivity() != null) {
+                localActMgr.destroyActivity("active_chat", true);
+            }
+            tabletChatPane.removeAllViews();
+            Intent intent = new Intent(this, ChatActivity.class);
+            intent.putExtra("cid", cid);
+            intent.putExtra("title", title);
+            intent.putExtra("type", type);
+            intent.putExtra("embedded", true);
+            android.view.Window w = localActMgr.startActivity("active_chat", intent);
+            if (w != null) {
+                View decor = w.getDecorView();
+                if (decor.getParent() instanceof ViewGroup) ((ViewGroup) decor.getParent()).removeView(decor);
+                tabletChatPane.addView(decor, new android.widget.FrameLayout.LayoutParams(-1, -1));
+            }
+        } catch (Exception ignored) {
+            Intent intent = new Intent(this, ChatActivity.class);
+            intent.putExtra("cid", cid);
+            intent.putExtra("title", title);
+            intent.putExtra("type", type);
+            startActivity(intent);
+        }
+    }
+
+    private MetroCircleButton makeSelIconBtn(MetroCircleButton.IconType icon, View.OnClickListener l) {
+        MetroCircleButton b = new MetroCircleButton(this, icon);
+        int sz = ThemeManager.dp(this, 32);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(sz, sz);
+        lp.leftMargin = ThemeManager.dp(this, 12);
+        lp.rightMargin = ThemeManager.dp(this, 12);
+        b.setLayoutParams(lp);
         b.setOnClickListener(l);
         return b;
     }
@@ -295,6 +450,8 @@ public class MainActivity extends Activity {
                 else selectedIds.add(it.cid);
                 updateSelectionUi();
                 ad.notifyDataSetChanged();
+            } else if (isTabletMode) {
+                openChatInSplitPane(it.cid, it.title, it.type);
             } else {
                 ThemeManager.captureBackdrop(this);
                 Intent intent = new Intent(this, ChatActivity.class);
@@ -384,12 +541,13 @@ public class MainActivity extends Activity {
         box.addView(makeSettingRow(Strings.get(this, "notifications"), WpSoundHelper.getSelectedSoundLabel(this),
             v -> startActivity(new Intent(this, NotificationsActivity.class))));
         box.addView(makeSettingRow(Strings.get(this, "language"), "en".equals(ThemeManager.getLang(this)) ? "English" : "Русский",
-            v -> startActivity(new Intent(this, WelcomeLangActivity.class))));
+            v -> { Intent it = new Intent(this, WelcomeLangActivity.class); it.putExtra("from_settings", true); startActivity(it); }));
         box.addView(makeSettingRow(Strings.get(this, "storage"), Strings.get(this, "storage_sub"),
             v -> startActivity(new Intent(this, StorageActivity.class))));
         box.addView(makeSettingRow(Strings.get(this, "accounts"), Strings.get(this, "accounts_sub"),
             v -> startActivity(new Intent(this, AuthActivity.class))));
 
+        box.addView(makeSettingRow(Strings.get(this, "check_updates"), "GitHub • v" + com.metrogram.app.util.UpdateChecker.getCurrentVersion(this), v -> com.metrogram.app.util.UpdateChecker.check(this, true)));
         box.addView(makeSettingRow(Strings.get(this, "logout"), Strings.get(this, "logout_sub"), v -> {
             ThemeManager.alert(this)
                 .setMessage(Strings.get(this, "logout_confirm"))
@@ -413,7 +571,7 @@ public class MainActivity extends Activity {
         TextView t1 = new TextView(this);
         t1.setText(title);
         t1.setTextSize(24);
-        t1.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        t1.setTypeface(ThemeManager.lightTypeface());
         t1.setTextColor(ThemeManager.textColor(this));
 
         TextView t2 = new TextView(this);
@@ -441,6 +599,50 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void showCreateChatDialog() {
+        String[] opts = {
+            Strings.isEn(this) ? "New Group" : "Создать группу",
+            Strings.isEn(this) ? "New Channel" : "Создать канал"
+        };
+        ThemeManager.alert(this)
+            .setTitle(Strings.isEn(this) ? "Create" : "Создать")
+            .setItems(opts, (d, which) -> {
+                final boolean isChan = (which == 1);
+                LinearLayout box = new LinearLayout(this);
+                box.setOrientation(LinearLayout.VERTICAL);
+                int p = ThemeManager.dp(this, 16);
+                box.setPadding(p, p, p, p);
+                final android.widget.EditText titleInp = new android.widget.EditText(this);
+                titleInp.setHint(isChan ? (Strings.isEn(this) ? "Channel name" : "Название канала") : (Strings.isEn(this) ? "Group name" : "Название группы"));
+                box.addView(titleInp);
+                final android.widget.EditText descInp = new android.widget.EditText(this);
+                descInp.setHint(Strings.isEn(this) ? "Description (optional)" : "Описание (необязательно)");
+                box.addView(descInp);
+                ThemeManager.alert(this)
+                    .setTitle(opts[which])
+                    .setView(box)
+                    .setPositiveButton(Strings.isEn(this) ? "Create" : "Создать", (d2, w2) -> {
+                        String t = titleInp.getText().toString().trim();
+                        String desc = descInp.getText().toString().trim();
+                        if (t.isEmpty()) return;
+                        ApiClient.getJson(this, "/create_chat?title=" + ApiClient.enc(t) + "&desc=" + ApiClient.enc(desc) + "&channel=" + (isChan ? "1" : "0"), (c, j, e) -> {
+                            if (c == 200 && j != null && !j.optString("cid", "").isEmpty()) {
+                                Intent it = new Intent(this, ChatActivity.class);
+                                it.putExtra("cid", j.optString("cid"));
+                                it.putExtra("title", j.optString("title", t));
+                                it.putExtra("type", j.optString("type", isChan ? "channel" : "supergroup"));
+                                startActivity(it);
+                            } else {
+                                android.widget.Toast.makeText(this, "Не удалось создать", android.widget.Toast.LENGTH_SHORT).show();
+                            }
+                        });
+                    })
+                    .setNegativeButton(Strings.get(this, "cancel"), null)
+                    .show();
+            })
+            .show();
+    }
+
     private void updateDynamicBottomButton() {
         MetroCircleButton.IconType target = currentPage <= 2
             ? MetroCircleButton.IconType.SELECT
@@ -465,12 +667,47 @@ public class MainActivity extends Activity {
 
     private void updateSelectionUi() {
         if (selectMode) {
-            selectionBar.setVisibility(View.VISIBLE);
-            pivotHeaderRow.setVisibility(View.GONE);
             selCountTv.setText(String.valueOf(selectedIds.size()));
+        }
+        if (selectMode == lastSelectModeUi) return;
+        lastSelectModeUi = selectMode;
+        final float slide = ThemeManager.dp(this, 44);
+        if (selectMode) {
+            selectionBar.setAlpha(0f);
+            selectionBar.setVisibility(View.VISIBLE);
+            selectionBar.animate().alpha(1f).setDuration(150).start();
+            pivotHeaderRow.setVisibility(View.GONE);
+            if (bottomNormalRow != null && bottomSelectRow != null) {
+                bottomNormalRow.animate().cancel();
+                bottomSelectRow.animate().cancel();
+                bottomNormalRow.animate().translationY(slide).alpha(0f).setDuration(130).withEndAction(() -> {
+                    bottomNormalRow.setVisibility(View.GONE);
+                    bottomNormalRow.setTranslationY(0f);
+                    bottomNormalRow.setAlpha(1f);
+                }).start();
+                bottomSelectRow.setVisibility(View.VISIBLE);
+                bottomSelectRow.setTranslationY(slide);
+                bottomSelectRow.setAlpha(0f);
+                bottomSelectRow.animate().translationY(0f).alpha(1f).setDuration(180).start();
+            }
         } else {
             selectionBar.setVisibility(View.GONE);
+            pivotHeaderRow.setAlpha(0f);
             pivotHeaderRow.setVisibility(View.VISIBLE);
+            pivotHeaderRow.animate().alpha(1f).setDuration(150).start();
+            if (bottomNormalRow != null && bottomSelectRow != null) {
+                bottomNormalRow.animate().cancel();
+                bottomSelectRow.animate().cancel();
+                bottomSelectRow.animate().translationY(slide).alpha(0f).setDuration(130).withEndAction(() -> {
+                    bottomSelectRow.setVisibility(View.GONE);
+                    bottomSelectRow.setTranslationY(0f);
+                    bottomSelectRow.setAlpha(1f);
+                }).start();
+                bottomNormalRow.setVisibility(View.VISIBLE);
+                bottomNormalRow.setTranslationY(slide);
+                bottomNormalRow.setAlpha(0f);
+                bottomNormalRow.animate().translationY(0f).alpha(1f).setDuration(180).start();
+            }
         }
     }
 
@@ -502,6 +739,7 @@ public class MainActivity extends Activity {
             JSONObject body = new JSONObject();
             body.put("cids", new JSONArray(selectedIds));
             ApiClient.postJson(this, endpoint, body.toString(), (c, j, e) -> {
+                lastHomeSignature = "";
                 exitSelectMode();
                 loadHomeData();
             });
@@ -521,8 +759,16 @@ public class MainActivity extends Activity {
         String[] keys = {"chats", "groups", "channels", "profile", "settings"};
         for (int i = 0; i < 5; i++) tabHeaders[i].setText(Strings.get(this, keys[i]));
         updateTabHeaders();
+        if (bottomBar != null) bottomBar.setBackgroundColor(ThemeManager.barColor(this));
         btnSearch.refreshTheme();
+        if (btnCreate != null) btnCreate.refreshTheme();
         btnActionDynamic.refreshTheme();
+        if (bottomSelectRow != null) {
+            for (int i = 0; i < bottomSelectRow.getChildCount(); i++) {
+                View ch = bottomSelectRow.getChildAt(i);
+                if (ch instanceof MetroCircleButton) ((MetroCircleButton) ch).refreshTheme();
+            }
+        }
         chatsAdapter.notifyDataSetChanged();
         groupsAdapter.notifyDataSetChanged();
         channelsAdapter.notifyDataSetChanged();
@@ -632,21 +878,42 @@ public class MainActivity extends Activity {
             for (int i = 0; i < items.length(); i++) {
                 JSONObject it = items.optJSONObject(i);
                 if (it == null) continue;
-                TextView row = new TextView(this);
                 String t = it.optString("title", "Элемент");
                 String dt = it.optString("date", "");
+                String thumb = it.optString("thumb", "");
                 int stars = it.optInt("stars", 0);
+                LinearLayout rowWrap = new LinearLayout(this);
+                rowWrap.setOrientation(LinearLayout.HORIZONTAL);
+                rowWrap.setGravity(Gravity.CENTER_VERTICAL);
+                rowWrap.setPadding(0, ThemeManager.dp(this, 8), 0, ThemeManager.dp(this, 8));
+                if (!thumb.isEmpty()) {
+                    ImageView tiv = new ImageView(this);
+                    tiv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                    int tsz = ThemeManager.dp(this, 42);
+                    LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(tsz, tsz);
+                    tlp.rightMargin = ThemeManager.dp(this, 10);
+                    ApiClient.loadImage(this, thumb, true, bmp -> { if (bmp != null) tiv.setImageBitmap(bmp); });
+                    rowWrap.addView(tiv, tlp);
+                }
+                TextView row = new TextView(this);
                 row.setText(t + (stars > 0 ? " (" + stars + " ★)" : "") + (!dt.isEmpty() ? "  •  " + dt : ""));
                 row.setTextSize(14);
                 row.setTextColor(ThemeManager.textColor(this));
-                row.setPadding(0, ThemeManager.dp(this, 8), 0, ThemeManager.dp(this, 8));
-                profTabContent.addView(row);
+                rowWrap.addView(row, new LinearLayout.LayoutParams(0, -2, 1f));
+                profTabContent.addView(rowWrap);
             }
         });
     }
 
     @Override
     public void onBackPressed() {
+        if (isTabletMode && localActMgr != null) {
+            Activity cur = localActMgr.getCurrentActivity();
+            if (cur instanceof ChatActivity) {
+                ChatActivity ca = (ChatActivity) cur;
+                if (ca.handleEmbeddedBack()) return;
+            }
+        }
         if (selectMode) {
             exitSelectMode();
         } else if (currentPage > 0) {
@@ -684,7 +951,7 @@ public class MainActivity extends Activity {
                 mid.setOrientation(LinearLayout.VERTICAL);
                 TextView tTv = new TextView(MainActivity.this);
                 tTv.setTextSize(20);
-                tTv.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+                tTv.setTypeface(ThemeManager.lightTypeface());
                 tTv.setSingleLine(true);
                 tTv.setEllipsize(TextUtils.TruncateAt.END);
 
@@ -696,13 +963,24 @@ public class MainActivity extends Activity {
                 mid.addView(pTv);
                 row.addView(mid, new LinearLayout.LayoutParams(0, -2, 1f));
 
+                LinearLayout rightCol = new LinearLayout(MainActivity.this);
+                rightCol.setOrientation(LinearLayout.HORIZONTAL);
+                rightCol.setGravity(Gravity.CENTER_VERTICAL);
+                rightCol.setPadding(ThemeManager.dp(MainActivity.this, 8), 0, 0, 0);
+
+                PinBadgeView pinIv = new PinBadgeView(MainActivity.this);
+                int pSz = ThemeManager.dp(MainActivity.this, 14);
+                LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(pSz, pSz);
+                plp.rightMargin = ThemeManager.dp(MainActivity.this, 6);
+                rightCol.addView(pinIv, plp);
+
                 TextView uTv = new TextView(MainActivity.this);
                 uTv.setTextSize(15);
-                uTv.setPadding(ThemeManager.dp(MainActivity.this, 8), 0, 0, 0);
-                row.addView(uTv);
+                rightCol.addView(uTv);
+                row.addView(rightCol);
 
                 h = new ViewHolder();
-                h.row = row; h.av = av; h.title = tTv; h.prev = pTv; h.unread = uTv;
+                h.row = row; h.av = av; h.title = tTv; h.prev = pTv; h.unread = uTv; h.pin = pinIv;
                 row.setTag(h);
                 convertView = row;
             } else {
@@ -725,6 +1003,13 @@ public class MainActivity extends Activity {
                 h.row.setBackgroundColor(0x330050B3);
             } else {
                 h.row.setBackgroundColor(Color.TRANSPARENT);
+            }
+
+            if (it.pinned) {
+                h.pin.setVisibility(View.VISIBLE);
+                h.pin.setPinColor((it.unreadCount > 0 || it.mentionsCount > 0) ? accent : 0xFF888888);
+            } else {
+                h.pin.setVisibility(View.GONE);
             }
 
             if (it.mentionsCount > 0 || it.unreadCount > 0) {
@@ -757,5 +1042,40 @@ public class MainActivity extends Activity {
         LinearLayout row;
         ImageView av;
         TextView title, prev, unread;
+        PinBadgeView pin;
+    }
+
+    static class PinBadgeView extends View {
+        private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+
+        PinBadgeView(android.content.Context ctx) {
+            super(ctx);
+            paint.setStyle(android.graphics.Paint.Style.STROKE);
+            paint.setStrokeWidth(ThemeManager.dp(ctx, 1.5f));
+            paint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+            paint.setColor(0xFF888888);
+        }
+
+        void setPinColor(int color) {
+            paint.setColor(color);
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas c) {
+            super.onDraw(c);
+            int w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float cx = w / 2f, cy = h / 2f;
+            float d = Math.min(w, h) * 0.42f;
+            c.save();
+            c.rotate(45f, cx, cy);
+            c.drawLine(cx - d * 0.45f, cy - d * 0.72f, cx + d * 0.45f, cy - d * 0.72f, paint);
+            c.drawLine(cx - d * 0.30f, cy - d * 0.72f, cx - d * 0.35f, cy - d * 0.05f, paint);
+            c.drawLine(cx + d * 0.30f, cy - d * 0.72f, cx + d * 0.35f, cy - d * 0.05f, paint);
+            c.drawLine(cx - d * 0.65f, cy - d * 0.05f, cx + d * 0.65f, cy - d * 0.05f, paint);
+            c.drawLine(cx, cy - d * 0.05f, cx, cy + d * 0.85f, paint);
+            c.restore();
+        }
     }
 }
