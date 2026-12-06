@@ -21,11 +21,12 @@ jobs:
         run: |
           git clone --depth 1 --branch "${{ github.event.inputs.td_ref }}" https://github.com/tdlib/td.git td_src
 
-      - name: Link preinstalled Android SDK & check NDK
+      - name: Install NDK 23.2.8568313 & link SDK
         shell: bash
         run: |
           set +o pipefail
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;23.2.8568313" "cmake;3.22.1" "platforms;android-34" "build-tools;34.0.0"
           ln -sfn "$ANDROID_HOME" td_src/example/android/SDK
           cd td_src/example/android
           ./check-environment.sh
