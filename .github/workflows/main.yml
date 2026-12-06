@@ -15,31 +15,31 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake gperf ninja-build openjdk-17-jdk php-cli unzip wget git
-
-      - name: Install Android NDK r25c (API 21 compatible)
-        run: |
-          wget -q https://dl.google.com/android/repository/android-ndk-r25c-linux.zip
-          unzip -q android-ndk-r25c-linux.zip -d $HOME
-          echo "ANDROID_NDK_HOME=$HOME/android-ndk-r25c" >> $GITHUB_ENV
+          sudo apt-get install -y build-essential cmake gperf ninja-build openjdk-17-jdk php-cli unzip wget git ccache
 
       - name: Clone tdlib/td
         run: |
           git clone --depth 1 --branch "${{ github.event.inputs.td_ref }}" https://github.com/tdlib/td.git td_src
 
-      - name: Build OpenSSL and TDLib JNI for armeabi-v7a and arm64-v8a (API 21)
+      - name: Fetch Android SDK & NDK for TDLib
+        run: |
+          cd td_src/example/android
+          ./fetch-sdk.sh
+          ./check-environment.sh
+
+      - name: Build OpenSSL and TDLib JNI (armeabi-v7a & arm64-v8a, API 21)
         run: |
           cd td_src/example/android
           sed -i 's/android-16/android-21/g' build-openssl.sh build-tdlib.sh 2>/dev/null || true
-          ./check-environment.sh || true
+          sed -i 's/x86 x86_64//g' build-openssl.sh build-tdlib.sh 2>/dev/null || true
           ./build-openssl.sh
           ./build-tdlib.sh
 
       - name: Package TDLib jniLibs + Java sources
         run: |
           mkdir -p out/jniLibs out/java
-          cp -r td_src/example/android/tdlib/src/main/libs/* out/jniLibs/ 2>/dev/null || cp -r td_src/example/android/tdlib/libs/* out/jniLibs/
-          cp -r td_src/example/android/tdlib/src/main/java/* out/java/
+          cp -r td_src/example/android/tdlib/libs/* out/jniLibs/
+          cp -r td_src/example/android/tdlib/java/* out/java/
           cd out
           zip -r ../tdlib-minsdk21.zip jniLibs java
 
