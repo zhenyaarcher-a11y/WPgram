@@ -15,16 +15,19 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake gperf ninja-build openjdk-17-jdk php-cli unzip wget git ccache
+          sudo apt-get install -y build-essential cmake gperf ninja-build openjdk-17-jdk php-cli unzip wget git ccache perl
 
       - name: Clone tdlib/td
         run: |
           git clone --depth 1 --branch "${{ github.event.inputs.td_ref }}" https://github.com/tdlib/td.git td_src
 
-      - name: Fetch Android SDK & NDK for TDLib
+      - name: Link preinstalled Android SDK & check NDK
+        shell: bash
         run: |
+          set +o pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          ln -sfn "$ANDROID_HOME" td_src/example/android/SDK
           cd td_src/example/android
-          ./fetch-sdk.sh
           ./check-environment.sh
 
       - name: Build OpenSSL and TDLib JNI (armeabi-v7a & arm64-v8a, API 21)
