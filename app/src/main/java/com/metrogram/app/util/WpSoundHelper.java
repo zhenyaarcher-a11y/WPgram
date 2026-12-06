@@ -62,10 +62,20 @@ public class WpSoundHelper {
         c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("notif_sound", key).apply();
     }
 
-    public static String getSelectedSoundLabel(Context c) {
-        String k = getSelectedSound(c);
-        for (String[] row : SOUNDS) if (row[0].equals(k)) return row[1];
+    public static String getSoundLabel(Context c, String key) {
+        boolean en = Strings.isEn(c);
+        if ("wp8_alert".equals(key)) return en ? "Windows Phone 8 — Alert 01 (Classic)" : "Windows Phone 8 — Alert 01 (Классический)";
+        if ("wp8_tritone".equals(key)) return en ? "Windows Phone 8 — Tri-Tone (Message)" : "Windows Phone 8 — Tri-Tone (Сообщение)";
+        if ("lumia_ping".equals(key)) return "Nokia Lumia — Crystal Ping";
+        if ("wp8_soft".equals(key)) return "Windows Phone 8.1 — Soft Bell";
+        if ("system".equals(key)) return en ? "Android system sound" : "Системный звук Android";
+        if ("silent".equals(key)) return en ? "Silent" : "Без звука";
+        for (String[] row : SOUNDS) if (row[0].equals(key)) return row[1];
         return SOUNDS[0][1];
+    }
+
+    public static String getSelectedSoundLabel(Context c) {
+        return getSoundLabel(c, getSelectedSound(c));
     }
 
     public static void playSelectedSound(Context c) {

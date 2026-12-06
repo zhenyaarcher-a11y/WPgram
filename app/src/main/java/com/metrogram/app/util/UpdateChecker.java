@@ -21,6 +21,7 @@ public class UpdateChecker {
     public static final String GITHUB_OWNER = "zhenyaarcher-a11y";
     public static final String GITHUB_REPO = "WPgram";
     private static boolean autoCheckedThisSession = false;
+    private static String pendingUpdateUrl = null;
 
     public static String getCurrentVersion(Activity act) {
         try {
@@ -88,12 +89,12 @@ public class UpdateChecker {
                 final long dlSize = apkSize;
                 act.runOnUiThread(() -> {
                     if (act.isFinishing()) return;
-                    String szStr = dlSize > 0 ? String.format(java.util.Locale.US, " (%.1f МБ)", dlSize / (1024.0 * 1024.0)) : "";
+                    String szStr = dlSize > 0 ? String.format(java.util.Locale.US, (Strings.isEn(act) ? " (%.1f MB)" : " (%.1f МБ)"), dlSize / (1024.0 * 1024.0)) : "";
                     String msg = (notes.isEmpty() ? (Strings.isEn(act) ? "New version available on GitHub." : "Доступна новая версия на GitHub.") : notes) + "\n\n" + tag + szStr;
                     ThemeManager.alert(act)
                         .setTitle(Strings.isEn(act) ? ("Update available " + tag) : ("Доступно обновление " + tag))
                         .setMessage(msg)
-                        .setPositiveButton(Strings.isEn(act) ? "Download & Install" : "Скачать и установить", (d, w) -> downloadAndInstall(act, dlUrl))
+                        .setPositiveButton(Strings.isEn(act) ? "Download & Install" : "Скачать и установить", (d, w) -> ensureInstallPermissionThenDownload(act, dlUrl))
                         .setNegativeButton(Strings.isEn(act) ? "Later" : "Позже", null)
                         .show();
                 });
@@ -103,8 +104,57 @@ public class UpdateChecker {
         }).start();
     }
 
+    public static void onResume(Activity act) {
+        if (act == null || pendingUpdateUrl == null) return;
+        if (hasInstallPermission(act)) {
+            String url = pendingUpdateUrl;
+            pendingUpdateUrl = null;
+            downloadAndInstall(act, url);
+        }
+    }
+
+    private static boolean hasInstallPermission(Activity act) {
+        if (Build.VERSION.SDK_INT >= 26) {
+            return act.getPackageManager().canRequestPackageInstalls();
+        }
+        try {
+            return Settings.Secure.getInt(act.getContentResolver(), Settings.Secure.INSTALL_NON_MARKET_APPS, 1) == 1;
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    private static void ensureInstallPermissionThenDownload(final Activity act, final String dlUrl) {
+        if (hasInstallPermission(act)) {
+            pendingUpdateUrl = null;
+            downloadAndInstall(act, dlUrl);
+            return;
+        }
+        boolean en = Strings.isEn(act);
+        ThemeManager.alert(act)
+            .setTitle(en ? "Install permission required" : "Нужно разрешение на установку")
+            .setMessage(en
+                ? "Before downloading the update, allow installing apps from unknown sources for WPgram."
+                : "Перед скачиванием обновления разрешите установку приложений из неизвестных источников для WPgram.")
+            .setPositiveButton(en ? "Settings" : "Разрешить", (d, w) -> {
+                pendingUpdateUrl = dlUrl;
+                try {
+                    if (Build.VERSION.SDK_INT >= 26) {
+                        act.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + act.getPackageName())));
+                    } else {
+                        act.startActivity(new Intent(Settings.ACTION_SECURITY_SETTINGS));
+                    }
+                } catch (Exception ex) {
+                    pendingUpdateUrl = null;
+                    Toast.makeText(act, en ? "Open Settings manually" : "Откройте настройки вручную", Toast.LENGTH_SHORT).show();
+                }
+            })
+            .setNegativeButton(Strings.get(act, "cancel"), (d, w) -> pendingUpdateUrl = null)
+            .show();
+    }
+
     private static void downloadAndInstall(final Activity act, final String dlUrl) {
-        final AlertDialog prog = ThemeManager.alert(act)
+        final com.metrogram.app.ui.MetroDialog prog = ThemeManager.alert(act)
             .setTitle(Strings.isEn(act) ? "Downloading update..." : "Скачивание обновления...")
             .setMessage("0%")
             .setCancelable(false)
@@ -135,8 +185,8 @@ public class UpdateChecker {
                             lastUi = now;
                             final int pct = total > 0 ? (int) ((dl * 100L) / total) : -1;
                             final String txt = pct >= 0
-                                ? String.format(java.util.Locale.US, "%d%% (%.1f / %.1f МБ)", pct, dl / (1024.0 * 1024.0), total / (1024.0 * 1024.0))
-                                : String.format(java.util.Locale.US, "%.1f МБ", dl / (1024.0 * 1024.0));
+                                ? String.format(java.util.Locale.US, (Strings.isEn(act) ? "%d%% (%.1f / %.1f MB)" : "%d%% (%.1f / %.1f МБ)"), pct, dl / (1024.0 * 1024.0), total / (1024.0 * 1024.0))
+                                : String.format(java.util.Locale.US, (Strings.isEn(act) ? "%.1f MB" : "%.1f МБ"), dl / (1024.0 * 1024.0));
                             act.runOnUiThread(() -> { if (prog.isShowing()) prog.setMessage(txt); });
                         }
                     }
@@ -178,7 +228,7 @@ public class UpdateChecker {
             it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
             act.startActivity(it);
         } catch (Exception ex) {
-            Toast.makeText(act, "Не удалось открыть установщик", Toast.LENGTH_SHORT).show();
+            Toast.makeText(act, (Strings.isEn(act) ? "Failed to open installer" : "Не удалось открыть установщик"), Toast.LENGTH_SHORT).show();
         }
     }
 

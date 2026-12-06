@@ -1,6 +1,6 @@
 package com.metrogram.app;
 
-import android.app.Activity;
+import com.metrogram.app.ui.SwipeBackActivity;
 import android.content.Intent;
 import android.graphics.Typeface;
 import android.os.Bundle;
@@ -27,7 +27,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-public class CreateChatActivity extends Activity {
+public class CreateChatActivity extends SwipeBackActivity {
     private boolean isChannel = false;
     private TextView tabGroup, tabChannel, countTv;
     private EditText titleInput, descInput, searchInput;

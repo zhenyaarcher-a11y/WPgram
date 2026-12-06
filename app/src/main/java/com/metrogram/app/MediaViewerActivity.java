@@ -1,6 +1,6 @@
 package com.metrogram.app;
 
-import android.app.Activity;
+import com.metrogram.app.ui.SwipeBackActivity;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
@@ -30,12 +30,13 @@ import android.widget.Toast;
 import com.metrogram.app.net.ApiClient;
 import com.metrogram.app.ui.MetroCircleButton;
 import com.metrogram.app.ui.Win10DotsLoaderView;
+import com.metrogram.app.util.Strings;
 import com.metrogram.app.util.ThemeManager;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 
-public class MediaViewerActivity extends Activity implements TextureView.SurfaceTextureListener {
+public class MediaViewerActivity extends SwipeBackActivity implements TextureView.SurfaceTextureListener {
     private MediaPlayer mediaPlayer;
     private FileInputStream activeFis;
     private TextureView textureView;
@@ -69,6 +70,15 @@ public class MediaViewerActivity extends Activity implements TextureView.Surface
             handler.postDelayed(this, 300);
         }
     };
+
+    @Override
+    protected android.view.ViewGroup getPersistentBottomBar() { return bottomBar; }
+
+    @Override
+    protected boolean isTurnstileContentEnabled() { return false; }
+
+    @Override
+    protected boolean isSwipeBlockedForTouch(float rawX, float rawY) { return rawX > ThemeManager.dp(this, 48); }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -112,7 +122,7 @@ public class MediaViewerActivity extends Activity implements TextureView.Surface
             ZoomImageView ziv = new ZoomImageView(this, this::toggleUi);
             root.addView(ziv, new FrameLayout.LayoutParams(-1, -1));
             if (photoUrl != null) {
-                ApiClient.loadImage(this, photoUrl, !isSecret, bmp -> {
+                ApiClient.loadFullImage(this, photoUrl, !isSecret, bmp -> {
                     loader.setVisibility(View.GONE);
                     if (bmp != null) {
                         loadedBitmap = bmp;
@@ -215,7 +225,7 @@ public class MediaViewerActivity extends Activity implements TextureView.Surface
             secBadge.setBackgroundColor(0xBBFF3B30);
             secBadge.setTextSize(13);
             secBadge.setPadding(ThemeManager.dp(this, 10), ThemeManager.dp(this, 5), ThemeManager.dp(this, 10), ThemeManager.dp(this, 5));
-            secBadge.setText(ttlSec > 0 ? ("Таймер: " + ttlSec + "с") : "1 просмотр");
+            secBadge.setText(ttlSec > 0 ? ((Strings.isEn(this) ? "Timer: " + ttlSec + "s" : "Таймер: " + ttlSec + "с")) : (Strings.isEn(this) ? "1 view" : "1 просмотр"));
             FrameLayout.LayoutParams sblp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
             sblp.setMargins(0, ThemeManager.dp(this, 14), ThemeManager.dp(this, 14), 0);
             root.addView(secBadge, sblp);
@@ -228,7 +238,7 @@ public class MediaViewerActivity extends Activity implements TextureView.Surface
                             finish();
                             return;
                         }
-                        secBadge.setText("Таймер: " + rem[0] + "с");
+                        secBadge.setText((Strings.isEn(MediaViewerActivity.this) ? "Timer: " + rem[0] + "s" : "Таймер: " + rem[0] + "с"));
                         handler.postDelayed(this, 1000);
                     }
                 };
@@ -249,7 +259,7 @@ public class MediaViewerActivity extends Activity implements TextureView.Surface
                         videoLocalPath = file.getAbsolutePath();
                         tryStartVideo();
                     } else {
-                        statusTv.setText("Не удалось загрузить видео");
+                        statusTv.setText((Strings.isEn(this) ? "Failed to load video" : "Не удалось загрузить видео"));
                         statusTv.setVisibility(View.VISIBLE);
                     }
                 });
@@ -301,7 +311,7 @@ public class MediaViewerActivity extends Activity implements TextureView.Surface
                 }
             } catch (Exception ignored) {}
             final boolean res = ok;
-            runOnUiThread(() -> Toast.makeText(this, res ? "Сохранено в Downloads/WPgram" : "Ошибка сохранения", Toast.LENGTH_SHORT).show());
+            runOnUiThread(() -> Toast.makeText(this, res ? (Strings.isEn(this) ? "Saved to Downloads/WPgram" : "Сохранено в Downloads/WPgram") : (Strings.isEn(this) ? "Save error" : "Ошибка сохранения"), Toast.LENGTH_SHORT).show());
         }).start();
     }
 
@@ -332,7 +342,7 @@ public class MediaViewerActivity extends Activity implements TextureView.Surface
                     retriedHttp = true;
                     tryHttpStream();
                 } else {
-                    statusTv.setText("Ошибка воспроизведения (" + what + ", " + extra + ")");
+                    statusTv.setText((Strings.isEn(this) ? "Playback error (" : "Ошибка воспроизведения (") + what + ", " + extra + ")");
                     statusTv.setVisibility(View.VISIBLE);
                 }
                 return true;
@@ -340,7 +350,7 @@ public class MediaViewerActivity extends Activity implements TextureView.Surface
             mp.prepareAsync();
             mediaPlayer = mp;
         } catch (Exception ex) {
-            statusTv.setText("Не удалось открыть видео");
+            statusTv.setText((Strings.isEn(this) ? "Failed to open video" : "Не удалось открыть видео"));
             statusTv.setVisibility(View.VISIBLE);
         }
     }
@@ -378,14 +388,14 @@ public class MediaViewerActivity extends Activity implements TextureView.Surface
                 handler.post(tickTask);
             });
             mp.setOnErrorListener((m, what, extra) -> {
-                statusTv.setText("Ошибка видео (" + what + "/" + extra + ")");
+                statusTv.setText((Strings.isEn(this) ? "Video error (" : "Ошибка видео (") + what + "/" + extra + ")");
                 statusTv.setVisibility(View.VISIBLE);
                 return true;
             });
             mp.prepareAsync();
             mediaPlayer = mp;
         } catch (Exception ex) {
-            statusTv.setText("Не удалось открыть видео");
+            statusTv.setText((Strings.isEn(this) ? "Failed to open video" : "Не удалось открыть видео"));
             statusTv.setVisibility(View.VISIBLE);
         }
     }

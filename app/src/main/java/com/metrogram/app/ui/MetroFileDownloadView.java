@@ -11,6 +11,7 @@ import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import com.metrogram.app.net.ApiClient;
+import com.metrogram.app.util.Strings;
 import com.metrogram.app.util.ThemeManager;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -38,7 +39,7 @@ public class MetroFileDownloadView extends LinearLayout {
     public MetroFileDownloadView(Context ctx, String fileUrl, String fileName, long totalBytes, boolean isOut, OnSavedListener listener) {
         super(ctx);
         this.fileUrl = fileUrl != null ? fileUrl : "";
-        this.fileName = (fileName == null || fileName.isEmpty()) ? "Файл" : fileName;
+        this.fileName = (fileName == null || fileName.isEmpty()) ? (Strings.isEn(getContext()) ? "File" : "Файл") : fileName;
         this.totalBytes = Math.max(0L, totalBytes);
         this.savedListener = listener;
 
@@ -158,7 +159,7 @@ public class MetroFileDownloadView extends LinearLayout {
                             completed = true;
                             loadingRing.setVisibility(View.GONE);
                             btnCircle.setState(2);
-                            statusTv.setText("Сохранено • " + formatSize(finSz));
+                            statusTv.setText((Strings.isEn(getContext()) ? "Saved • " : "Сохранено • ") + formatSize(finSz));
                             if (savedListener != null) savedListener.onSaved(resFile, fileName);
                         });
                         return;
@@ -175,26 +176,26 @@ public class MetroFileDownloadView extends LinearLayout {
                 downloading = false;
                 loadingRing.setVisibility(View.GONE);
                 btnCircle.setState(0);
-                statusTv.setText(cancelled ? formatSize(totalBytes) : "Ошибка загрузки");
+                statusTv.setText(cancelled ? formatSize(totalBytes) : (Strings.isEn(getContext()) ? "Download error" : "Ошибка загрузки"));
             });
         }).start();
     }
 
-    private static String formatSize(long bytes) {
-        if (bytes <= 0) return "Файл";
+    private String formatSize(long bytes) {
+        if (bytes <= 0) return (Strings.isEn(getContext()) ? "File" : "Файл");
         if (bytes < 1024L * 1024L) {
-            return Math.max(1, Math.round(bytes / 1024.0)) + " КБ";
+            return Math.max(1, Math.round(bytes / 1024.0)) + (Strings.isEn(getContext()) ? " KB" : " КБ");
         }
-        return String.format(java.util.Locale.US, "%.1f МБ", bytes / (1024.0 * 1024.0));
+        return String.format(java.util.Locale.US, (Strings.isEn(getContext()) ? "%.1f MB" : "%.1f МБ"), bytes / (1024.0 * 1024.0));
     }
 
-    private static String formatProgress(long dl, long tot) {
+    private String formatProgress(long dl, long tot) {
         if (tot <= 0) return formatSize(dl);
         if (tot < 1024L * 1024L) {
-            return String.format(java.util.Locale.US, "%d / %d КБ",
+            return String.format(java.util.Locale.US, (Strings.isEn(getContext()) ? "%d / %d KB" : "%d / %d КБ"),
                 Math.round(dl / 1024.0), Math.round(tot / 1024.0));
         }
-        return String.format(java.util.Locale.US, "%.1f / %.1f МБ",
+        return String.format(java.util.Locale.US, (Strings.isEn(getContext()) ? "%.1f / %.1f MB" : "%.1f / %.1f МБ"),
             dl / (1024.0 * 1024.0), tot / (1024.0 * 1024.0));
     }
 

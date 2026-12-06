@@ -1,6 +1,6 @@
 package com.metrogram.app;
 
-import android.app.Activity;
+import com.metrogram.app.ui.SwipeBackActivity;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
@@ -17,7 +17,7 @@ import com.metrogram.app.util.ThemeManager;
 import java.io.File;
 import java.util.Locale;
 
-public class StorageActivity extends Activity {
+public class StorageActivity extends SwipeBackActivity {
     private TextView gbBig, subTv;
     private View barFill;
     private Button clearBtn;
@@ -51,12 +51,14 @@ public class StorageActivity extends Activity {
         body.setPadding(p, p, p, p);
 
         gbBig = new TextView(this);
+        gbBig.setText(Strings.isEn(this) ? "0.00 / 25 GB" : "0.00 / 25 ГБ");
         gbBig.setTextSize(32);
         gbBig.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
         gbBig.setTextColor(ThemeManager.textColor(this));
         body.addView(gbBig);
 
         subTv = new TextView(this);
+        subTv.setText(Strings.isEn(this) ? "Calculating..." : "Подсчёт...");
         subTv.setTextSize(14);
         subTv.setTextColor(ThemeManager.subTextColor(this));
         body.addView(subTv);

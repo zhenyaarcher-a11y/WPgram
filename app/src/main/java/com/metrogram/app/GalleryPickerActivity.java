@@ -1,7 +1,7 @@
 package com.metrogram.app;
 
 import com.metrogram.app.util.Strings;
-import android.app.Activity;
+import com.metrogram.app.ui.SwipeBackActivity;
 import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Bitmap;
@@ -39,7 +39,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-public class GalleryPickerActivity extends Activity {
+public class GalleryPickerActivity extends SwipeBackActivity {
     private static class MediaItem {
         String path;
         long dateAdded;
@@ -231,9 +231,9 @@ public class GalleryPickerActivity extends Activity {
             else selectedTtl = 0;
             ttlBtn.setTtl(selectedTtl);
             if (selectedTtl == 0) {
-                Toast.makeText(this, "Обычное фото (без таймера)", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, (Strings.isEn(this) ? "Standard photo (no timer)" : "Обычное фото (без таймера)"), Toast.LENGTH_SHORT).show();
             } else if (selectedTtl == -1) {
-                Toast.makeText(this, "Самоуничтожение: 1 просмотр", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, (Strings.isEn(this) ? "Self-destruct: 1 view" : "Самоуничтожение: 1 просмотр"), Toast.LENGTH_SHORT).show();
             } else {
                 Toast.makeText(this, "Самоуничтожение: " + selectedTtl + " сек.", Toast.LENGTH_SHORT).show();
             }

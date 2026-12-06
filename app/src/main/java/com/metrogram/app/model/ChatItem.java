@@ -9,5 +9,6 @@ public class ChatItem {
     public int mentionsCount;
     public boolean pinned;
     public boolean muted;
+    public boolean isSaved;
     public long lastTs;
 }

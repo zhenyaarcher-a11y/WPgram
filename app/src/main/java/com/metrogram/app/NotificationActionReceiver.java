@@ -30,7 +30,7 @@ public class NotificationActionReceiver extends BroadcastReceiver {
             Bundle remoteInput = RemoteInput.getResultsFromIntent(intent);
             final String replyText = remoteInput != null && remoteInput.getCharSequence(KEY_TEXT_REPLY) != null
                 ? remoteInput.getCharSequence(KEY_TEXT_REPLY).toString().trim() : "";
-            if (nm != null) nm.cancel(cidStr.hashCode());
+            MetrogramNotifyService.cancelChatNotification(context, cidStr);
             if (!replyText.isEmpty()) {
                 final PendingResult pr = goAsync();
                 new Thread(() -> {
@@ -43,9 +43,18 @@ public class NotificationActionReceiver extends BroadcastReceiver {
                         pr.finish();
                     }
                 }).start();
+            } else {
+                Intent openIt = new Intent(context, ChatActivity.class);
+                openIt.putExtra("cid", cidStr);
+                String t = intent.getStringExtra("title");
+                String tp = intent.getStringExtra("type");
+                if (t != null) openIt.putExtra("title", t);
+                if (tp != null) openIt.putExtra("type", tp);
+                openIt.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                try { context.startActivity(openIt); } catch (Exception ignored) {}
             }
         } else if (ACTION_MARK_READ.equals(action)) {
-            if (nm != null) nm.cancel(cidStr.hashCode());
+            MetrogramNotifyService.cancelChatNotification(context, cidStr);
             final PendingResult pr = goAsync();
             new Thread(() -> {
                 try {

@@ -1,7 +1,7 @@
 package com.metrogram.app;
 
 import com.metrogram.app.util.Strings;
-import android.app.Activity;
+import com.metrogram.app.ui.SwipeBackActivity;
 import android.graphics.Typeface;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -25,7 +25,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-public class ForwardActivity extends Activity {
+public class ForwardActivity extends SwipeBackActivity {
     private String fromCid;
     private long msgId;
     private String msgIds;

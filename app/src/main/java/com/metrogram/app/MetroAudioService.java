@@ -12,6 +12,7 @@ import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.SystemClock;
 import com.metrogram.app.util.MetroAudioManager;
 import com.metrogram.app.util.Strings;
 
@@ -30,6 +31,9 @@ public class MetroAudioService extends Service {
     public void onCreate() {
         super.onCreate();
         mediaSession = new MediaSession(this, "WPgramAudio");
+        if (Build.VERSION.SDK_INT < 26) {
+            mediaSession.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
+        }
         mediaSession.setCallback(new MediaSession.Callback() {
             @Override public void onPlay() { MetroAudioManager.togglePlayPause(MetroAudioService.this); }
             @Override public void onPause() { MetroAudioManager.togglePlayPause(MetroAudioService.this); }
@@ -72,7 +76,11 @@ public class MetroAudioService extends Service {
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (nm != null) {
-                NotificationChannel ch = new NotificationChannel(CH_AUDIO, "Аудиоплеер WPgram", NotificationManager.IMPORTANCE_LOW);
+                NotificationChannel ch = new NotificationChannel(
+                    CH_AUDIO,
+                    Strings.isEn(this) ? "WPgram Audio Player" : "Аудиоплеер WPgram",
+                    NotificationManager.IMPORTANCE_LOW
+                );
                 ch.setSound(null, null);
                 ch.setShowBadge(false);
                 nm.createNotificationChannel(ch);
@@ -84,10 +92,22 @@ public class MetroAudioService extends Service {
         long pos = MetroAudioManager.getCurrentPositionMs();
         long dur = MetroAudioManager.getDurationMs();
 
+        int piFlags = Build.VERSION.SDK_INT >= 23
+            ? (PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)
+            : PendingIntent.FLAG_UPDATE_CURRENT;
+
+        Intent openIt = new Intent(this, AudioPlayerActivity.class);
+        openIt.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent contentPi = PendingIntent.getActivity(this, 10, openIt, piFlags);
+
         if (mediaSession != null) {
+            mediaSession.setSessionActivity(contentPi);
+            String artist = (t.artist == null || t.artist.isEmpty()) ? "WPgram" : t.artist;
             MediaMetadata.Builder mmb = new MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, t.title)
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, t.artist.isEmpty() ? "WPgram" : t.artist);
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
+                .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, t.title)
+                .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, artist);
             if (dur > 0) mmb.putLong(MediaMetadata.METADATA_KEY_DURATION, dur);
             mediaSession.setMetadata(mmb.build());
 
@@ -98,17 +118,9 @@ public class MetroAudioService extends Service {
                 | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_STOP | PlaybackState.ACTION_SEEK_TO;
             mediaSession.setPlaybackState(new PlaybackState.Builder()
                 .setActions(actions)
-                .setState(state, pos, isPlaying ? 1.0f : 0f)
+                .setState(state, pos, isPlaying ? 1.0f : 0f, SystemClock.elapsedRealtime())
                 .build());
         }
-
-        int piFlags = Build.VERSION.SDK_INT >= 23
-            ? (PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)
-            : PendingIntent.FLAG_UPDATE_CURRENT;
-
-        Intent openIt = new Intent(this, AudioPlayerActivity.class);
-        openIt.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        PendingIntent contentPi = PendingIntent.getActivity(this, 10, openIt, piFlags);
 
         PendingIntent prevPi = PendingIntent.getService(this, 11, new Intent(this, MetroAudioService.class).setAction(ACTION_PREV), piFlags);
         PendingIntent togglePi = PendingIntent.getService(this, 12, new Intent(this, MetroAudioService.class).setAction(ACTION_TOGGLE), piFlags);
@@ -119,14 +131,16 @@ public class MetroAudioService extends Service {
             ? new Notification.Builder(this, CH_AUDIO)
             : new Notification.Builder(this);
 
-        String sub = t.artist.isEmpty() ? "WPgram" : t.artist;
+        String sub = (t.artist == null || t.artist.isEmpty()) ? "WPgram" : t.artist;
         if (isLoading) sub = Strings.get(this, "loading");
-        else if (dur > 0) sub = (t.artist.isEmpty() ? "" : (t.artist + " • ")) + MetroAudioManager.fmtSec((int) (pos / 1000)) + " / " + MetroAudioManager.fmtSec((int) (dur / 1000));
+        else if (dur > 0) sub = ((t.artist == null || t.artist.isEmpty()) ? "" : (t.artist + " • ")) + MetroAudioManager.fmtSec((int) (pos / 1000)) + " / " + MetroAudioManager.fmtSec((int) (dur / 1000));
 
         b.setContentTitle(t.title)
          .setContentText(sub)
          .setSmallIcon(isPlaying ? android.R.drawable.ic_media_play : android.R.drawable.ic_media_pause)
-         .setGroup("wpgram_group_audio")
+         .setCategory(Notification.CATEGORY_TRANSPORT)
+         .setVisibility(Notification.VISIBILITY_PUBLIC)
+         .setShowWhen(false)
          .setContentIntent(contentPi)
          .setOngoing(isPlaying)
          .setOnlyAlertOnce(true)

@@ -11,6 +11,7 @@ import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import com.metrogram.app.util.MetroAudioManager;
+import com.metrogram.app.util.Strings;
 import com.metrogram.app.util.ThemeManager;
 import java.util.List;
 
@@ -23,7 +24,7 @@ public class MetroAudioPlayerView extends LinearLayout implements MetroAudioMana
     private final TextView titleTv;
     private final TextView statusTv;
     private final View progressFill;
-    private String defaultStatus = "Голосовое / Аудио";
+    private String defaultStatus = (Strings.isEn(getContext()) ? "Voice / Audio" : "Голосовое / Аудио");
     private List<MetroAudioManager.Track> queue;
     private int queueIndex = 0;
 
@@ -34,7 +35,7 @@ public class MetroAudioPlayerView extends LinearLayout implements MetroAudioMana
     public MetroAudioPlayerView(Context ctx, String audioUrl, String label, boolean isOut, boolean fullWidth) {
         super(ctx);
         this.audioUrl = audioUrl != null ? audioUrl : "";
-        this.label = (label == null || label.isEmpty()) ? "Голосовое сообщение" : label;
+        this.label = (label == null || label.isEmpty()) ? (Strings.isEn(getContext()) ? "Voice message" : "Голосовое сообщение") : label;
         setOrientation(HORIZONTAL);
         setGravity(Gravity.CENTER_VERTICAL);
         setPadding(0, ThemeManager.dp(ctx, 4), 0, ThemeManager.dp(ctx, 4));

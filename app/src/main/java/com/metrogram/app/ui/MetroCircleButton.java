@@ -11,7 +11,7 @@ import com.metrogram.app.util.ThemeManager;
 
 public class MetroCircleButton extends View {
     public enum IconType {
-        SEARCH, SELECT, EDIT, BACK, ATTACH, EMOJI, SEND, ADD, MORE, DOWN, MENTIONS, CHAT, TO_START, CLOSE, CLEAR, DELETE, MUTE, PLAY, PAUSE, PREV, NEXT, MENU, MIC, VIDEO_NOTE, CAMERA, FLIP_CAM, PIN, MARK_READ, COPY, FORWARD
+        SEARCH, SELECT, EDIT, BACK, ATTACH, EMOJI, SEND, ADD, MORE, DOWN, MENTIONS, CHAT, TO_START, CLOSE, CLEAR, DELETE, MUTE, UNMUTE, PLAY, PAUSE, PREV, NEXT, MENU, MIC, VIDEO_NOTE, CAMERA, FLIP_CAM, PIN, MARK_READ, COPY, FORWARD
     }
 
     private IconType icon;
@@ -20,6 +20,11 @@ public class MetroCircleButton extends View {
     private int fgColor;
     private boolean pressed = false;
     private String badgeText = "";
+
+    public void setIconType(IconType icon) {
+        this.icon = icon;
+        invalidate();
+    }
 
     public MetroCircleButton(Context context, IconType icon) {
         super(context);
@@ -215,6 +220,22 @@ public class MetroCircleButton extends View {
                 sp.close();
                 c.drawPath(sp, strokePaint);
                 c.drawLine(cx - d * 0.62f, cy - d * 0.62f, cx + d * 0.62f, cy + d * 0.62f, strokePaint);
+                break;
+            }
+            case UNMUTE: {
+                Path sp = new Path();
+                sp.moveTo(cx - d * 0.65f, cy - d * 0.22f);
+                sp.lineTo(cx - d * 0.30f, cy - d * 0.22f);
+                sp.lineTo(cx + d * 0.12f, cy - d * 0.55f);
+                sp.lineTo(cx + d * 0.12f, cy + d * 0.55f);
+                sp.lineTo(cx - d * 0.30f, cy + d * 0.22f);
+                sp.lineTo(cx - d * 0.65f, cy + d * 0.22f);
+                sp.close();
+                c.drawPath(sp, strokePaint);
+                RectF r1 = new RectF(cx + d * 0.05f, cy - d * 0.28f, cx + d * 0.42f, cy + d * 0.28f);
+                c.drawArc(r1, -55, 110, false, strokePaint);
+                RectF r2 = new RectF(cx + d * 0.14f, cy - d * 0.50f, cx + d * 0.68f, cy + d * 0.50f);
+                c.drawArc(r2, -55, 110, false, strokePaint);
                 break;
             }
             case MENTIONS: {

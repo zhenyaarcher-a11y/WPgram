@@ -1,7 +1,7 @@
 package com.metrogram.app;
 
 import com.metrogram.app.util.Strings;
-import android.app.Activity;
+import com.metrogram.app.ui.SwipeBackActivity;
 import android.graphics.Typeface;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -13,7 +13,7 @@ import com.metrogram.app.ui.MetroCircleButton;
 import com.metrogram.app.util.ThemeManager;
 import com.metrogram.app.util.WpSoundHelper;
 
-public class NotificationsActivity extends Activity {
+public class NotificationsActivity extends SwipeBackActivity {
     private final TextView[] soundRows = new TextView[WpSoundHelper.SOUNDS.length];
 
     @Override
@@ -34,7 +34,7 @@ public class NotificationsActivity extends Activity {
         top.addView(back, new LinearLayout.LayoutParams(ThemeManager.dp(this, 32), ThemeManager.dp(this, 32)));
         TextView hdr = new TextView(this);
         hdr.setText(Strings.get(this, "notif_title"));
-        hdr.setTextSize(17);
+        hdr.setTextSize(ThemeManager.sp(this, 17));
         hdr.setTextColor(ThemeManager.textColor(this));
         hdr.setPadding(ThemeManager.dp(this, 12), 0, 0, 0);
         top.addView(hdr);
@@ -47,13 +47,13 @@ public class NotificationsActivity extends Activity {
         body.setPadding(p, p, p, p);
 
         MetroToggleSwitch toggle = new MetroToggleSwitch(this, Strings.get(this, "notif_enable"));
-        toggle.setTextSize(18);
+        toggle.setTextSize(ThemeManager.sp(this, 18));
         toggle.setChecked(WpSoundHelper.isNotificationsEnabled(this));
         toggle.setOnCheckedChangeListener((b, checked) -> WpSoundHelper.setNotificationsEnabled(this, checked));
         body.addView(toggle);
 
         MetroToggleSwitch mentionToggle = new MetroToggleSwitch(this, Strings.get(this, "notif_mentions"));
-        mentionToggle.setTextSize(15);
+        mentionToggle.setTextSize(ThemeManager.sp(this, 15));
         mentionToggle.setChecked(WpSoundHelper.isNotifyOnMentionInMuted(this));
         mentionToggle.setOnCheckedChangeListener((b, checked) -> WpSoundHelper.setNotifyOnMentionInMuted(this, checked));
         body.addView(mentionToggle);
@@ -67,10 +67,10 @@ public class NotificationsActivity extends Activity {
 
         for (int i = 0; i < WpSoundHelper.SOUNDS.length; i++) {
             final String key = WpSoundHelper.SOUNDS[i][0];
-            final String label = WpSoundHelper.SOUNDS[i][1];
+            final String label = WpSoundHelper.getSoundLabel(this, key);
             TextView tv = new TextView(this);
             tv.setText(label);
-            tv.setTextSize(17);
+            tv.setTextSize(ThemeManager.sp(this, 17));
             tv.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
             tv.setPadding(ThemeManager.dp(this, 10), ThemeManager.dp(this, 12), ThemeManager.dp(this, 10), ThemeManager.dp(this, 12));
             tv.setOnClickListener(v -> {

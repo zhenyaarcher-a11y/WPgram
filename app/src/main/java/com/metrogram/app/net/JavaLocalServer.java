@@ -207,6 +207,17 @@ public class JavaLocalServer {
                 res.put("typing", td.getChatStatusText(cid));
                 res.put("reply_keyboard", td.getReplyKeyboard(cid));
                 sendJson(out, 200, res.toString());
+            } else if ("/get_month_days".equals(path)) {
+                long cid = parseLong(params.get("id"));
+                long tid = parseLong(params.get("thread_id"));
+                int yr = (int) parseLong(params.get("year"));
+                int mo = (int) parseLong(params.get("month"));
+                sendJson(out, 200, td.getMonthActiveDays(cid, tid, yr, mo).toString());
+            } else if ("/jump_to_date".equals(path)) {
+                long cid = parseLong(params.get("id"));
+                long tid = parseLong(params.get("thread_id"));
+                int dt = (int) parseLong(params.get("date"));
+                sendJson(out, 200, td.jumpToDate(cid, tid, dt).toString());
             } else if ("/fetch_more_history".equals(path)) {
                 long cid = parseLong(params.get("id"));
                 long beforeId = parseLong(params.get("before_id"));
@@ -294,6 +305,8 @@ public class JavaLocalServer {
             } else if ("/read_mention".equals(path)) {
                 td.readMention(parseLong(params.get("id")), parseLong(params.get("msg_id")));
                 sendJson(out, 200, "{\"ok\":true}");
+            } else if ("/create_forum_topic".equals(path)) {
+                sendJson(out, 200, td.createForumTopic(parseLong(params.get("id")), params.get("name")).toString());
             } else if ("/get_forum_topics".equals(path)) {
                 JSONObject o = new JSONObject();
                 o.put("topics", td.getForumTopics(parseLong(params.get("id"))));

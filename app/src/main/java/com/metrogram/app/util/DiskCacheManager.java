@@ -49,6 +49,66 @@ public class DiskCacheManager {
         return key == null ? null : memCache.get(key);
     }
 
+    public static Bitmap decodeFullSampled(byte[] data) {
+        if (data == null || data.length == 0) return null;
+        try {
+            BitmapFactory.Options bo = new BitmapFactory.Options();
+            bo.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(data, 0, data.length, bo);
+            int max = Math.max(bo.outWidth, bo.outHeight);
+            int sample = 1;
+            while (max / sample > 2560) sample *= 2;
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inSampleSize = sample;
+            o.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            try {
+                return BitmapFactory.decodeByteArray(data, 0, data.length, o);
+            } catch (OutOfMemoryError oom) {
+                o.inSampleSize = Math.max(2, sample * 2);
+                o.inPreferredConfig = Bitmap.Config.RGB_565;
+                return BitmapFactory.decodeByteArray(data, 0, data.length, o);
+            }
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    public Bitmap getFullDisk(String key) {
+        if (key == null) return null;
+        File f = new File(cacheDir, hashKey(key));
+        if (!f.exists()) return null;
+        try {
+            f.setLastModified(System.currentTimeMillis());
+            BitmapFactory.Options bo = new BitmapFactory.Options();
+            bo.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(f.getAbsolutePath(), bo);
+            int max = Math.max(bo.outWidth, bo.outHeight);
+            int sample = 1;
+            while (max / sample > 2560) sample *= 2;
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inSampleSize = sample;
+            o.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            try {
+                return BitmapFactory.decodeFile(f.getAbsolutePath(), o);
+            } catch (OutOfMemoryError oom) {
+                o.inSampleSize = Math.max(2, sample * 2);
+                o.inPreferredConfig = Bitmap.Config.RGB_565;
+                return BitmapFactory.decodeFile(f.getAbsolutePath(), o);
+            }
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    public void saveRawOnly(String key, byte[] data) {
+        if (key == null || data == null || data.length == 0) return;
+        File f = new File(cacheDir, hashKey(key));
+        try (FileOutputStream fos = new FileOutputStream(f)) {
+            fos.write(data);
+        } catch (Exception ignored) {}
+        enforceLimitAsync();
+    }
+
     public static Bitmap decodeSampled(byte[] data, int maxDim) {
         if (data == null || data.length == 0) return null;
         try {
@@ -80,7 +140,7 @@ public class DiskCacheManager {
             BitmapFactory.decodeFile(f.getAbsolutePath(), bo);
             int max = Math.max(bo.outWidth, bo.outHeight);
             int sample = 1;
-            int lim = (key.startsWith("/sticker_pack_thumb") || key.startsWith("/avatar")) ? 144 : 768;
+            int lim = (key.startsWith("/sticker_pack_thumb") || key.startsWith("/avatar")) ? 144 : (key.contains("thumb=1") ? 240 : 768);
             while (max / sample > lim) sample *= 2;
             BitmapFactory.Options o = new BitmapFactory.Options();
             o.inSampleSize = sample;

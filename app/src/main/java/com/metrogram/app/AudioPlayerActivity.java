@@ -1,6 +1,6 @@
 package com.metrogram.app;
 
-import android.app.Activity;
+import com.metrogram.app.ui.SwipeBackActivity;
 import android.graphics.Color;
 import android.graphics.PorterDuff;
 import android.graphics.Typeface;
@@ -23,7 +23,7 @@ import com.metrogram.app.util.ThemeManager;
 import java.util.ArrayList;
 import java.util.List;
 
-public class AudioPlayerActivity extends Activity implements MetroAudioManager.Listener {
+public class AudioPlayerActivity extends SwipeBackActivity implements MetroAudioManager.Listener {
     private TextView headerTitleTv, titleTv, artistTv, curTimeTv, totalTimeTv, queueCountTv;
     private SeekBar seekBar;
     private MetroCircleButton btnPlayPause, btnMenu;
@@ -34,110 +34,6 @@ public class AudioPlayerActivity extends Activity implements MetroAudioManager.L
     private boolean showQueue = false;
     private boolean seeking = false;
 
-    private float swSx, swSy, swLastDx;
-    private boolean swActive = false;
-    private View swipeRootView, swipeDimView;
-    private android.widget.ImageView swipeClearIv, swipeBackdropIv;
-    private boolean backdropPopped = false;
-
-    protected View wrapWithSwipeBackdrop(View root) {
-        android.widget.FrameLayout wrap = new android.widget.FrameLayout(this);
-        wrap.setBackgroundColor(ThemeManager.bgColor(this));
-        ThemeManager.BackdropPair bp = ThemeManager.peekBackdropPair();
-
-        swipeClearIv = new android.widget.ImageView(this);
-        swipeClearIv.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
-        if (bp != null) swipeClearIv.setImageBitmap(bp.sharp);
-        swipeClearIv.setVisibility(View.GONE);
-        wrap.addView(swipeClearIv, new android.widget.FrameLayout.LayoutParams(-1, -1));
-
-        swipeBackdropIv = new android.widget.ImageView(this);
-        swipeBackdropIv.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
-        if (bp != null) swipeBackdropIv.setImageBitmap(bp.blurred);
-        swipeBackdropIv.setVisibility(View.GONE);
-        wrap.addView(swipeBackdropIv, new android.widget.FrameLayout.LayoutParams(-1, -1));
-
-        swipeDimView = new View(this);
-        swipeDimView.setBackgroundColor(0x66000000);
-        swipeDimView.setVisibility(View.GONE);
-        wrap.addView(swipeDimView, new android.widget.FrameLayout.LayoutParams(-1, -1));
-
-        swipeRootView = root;
-        wrap.addView(root, new android.widget.FrameLayout.LayoutParams(-1, -1));
-        return wrap;
-    }
-
-    @Override
-    public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
-        View content = swipeRootView != null ? swipeRootView : findViewById(android.R.id.content);
-        int sw = getResources().getDisplayMetrics().widthPixels;
-        switch (ev.getActionMasked()) {
-            case android.view.MotionEvent.ACTION_DOWN:
-                swSx = ev.getRawX();
-                swSy = ev.getRawY();
-                swLastDx = 0;
-                swActive = false;
-                break;
-            case android.view.MotionEvent.ACTION_MOVE:
-                float dx = ev.getRawX() - swSx;
-                float dy = Math.abs(ev.getRawY() - swSy);
-                if (!swActive && dx > ThemeManager.dp(this, 22) && dx > dy * 1.5f) {
-                    swActive = true;
-                    android.view.MotionEvent cancel = android.view.MotionEvent.obtain(ev);
-                    cancel.setAction(android.view.MotionEvent.ACTION_CANCEL);
-                    super.dispatchTouchEvent(cancel);
-                    cancel.recycle();
-                    ThemeManager.BackdropPair bp = ThemeManager.peekBackdropPair();
-                    if (bp != null) {
-                        if (swipeClearIv != null) { swipeClearIv.setImageBitmap(bp.sharp); swipeClearIv.setVisibility(View.VISIBLE); }
-                        if (swipeBackdropIv != null) { swipeBackdropIv.setImageBitmap(bp.blurred); swipeBackdropIv.setAlpha(1f); swipeBackdropIv.setVisibility(View.VISIBLE); }
-                    }
-                    if (swipeDimView != null) swipeDimView.setVisibility(View.VISIBLE);
-                }
-                if (swActive && content != null) {
-                    swLastDx = Math.max(0, dx);
-                    content.setTranslationX(swLastDx);
-                    float prog = Math.min(1f, swLastDx / Math.max(1f, sw));
-                    float parX = -sw * 0.16f * (1f - prog);
-                    if (swipeClearIv != null) swipeClearIv.setTranslationX(parX);
-                    if (swipeBackdropIv != null) {
-                        swipeBackdropIv.setTranslationX(parX);
-                        swipeBackdropIv.setAlpha(1f - prog);
-                    }
-                    if (swipeDimView != null) swipeDimView.setAlpha(1f - prog);
-                    return true;
-                }
-                break;
-            case android.view.MotionEvent.ACTION_UP:
-            case android.view.MotionEvent.ACTION_CANCEL:
-                if (swActive && content != null) {
-                    swActive = false;
-                    if (swLastDx > sw * 0.28f) {
-                        if (swipeClearIv != null) swipeClearIv.animate().translationX(0).setDuration(160).start();
-                        if (swipeBackdropIv != null) swipeBackdropIv.animate().translationX(0).alpha(0f).setDuration(160).start();
-                        if (swipeDimView != null) swipeDimView.animate().alpha(0f).setDuration(160).start();
-                        content.animate().translationX(sw).setDuration(160).withEndAction(() -> {
-                            if (!backdropPopped) { backdropPopped = true; ThemeManager.popBackdrop(); }
-                            finish();
-                            overridePendingTransition(0, 0);
-                        }).start();
-                    } else {
-                        if (swipeClearIv != null) swipeClearIv.animate().translationX(-sw * 0.16f).setDuration(180).start();
-                        if (swipeBackdropIv != null) swipeBackdropIv.animate().translationX(-sw * 0.16f).alpha(1f).setDuration(180).start();
-                        if (swipeDimView != null) swipeDimView.animate().alpha(1f).setDuration(180).start();
-                        content.animate().translationX(0).setDuration(180).withEndAction(() -> {
-                            if (swipeClearIv != null) swipeClearIv.setVisibility(View.GONE);
-                            if (swipeBackdropIv != null) swipeBackdropIv.setVisibility(View.GONE);
-                            if (swipeDimView != null) swipeDimView.setVisibility(View.GONE);
-                        }).start();
-                    }
-                    return true;
-                }
-                break;
-        }
-        return super.dispatchTouchEvent(ev);
-    }
-
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -146,66 +42,54 @@ public class AudioPlayerActivity extends Activity implements MetroAudioManager.L
         RelativeLayout root = new RelativeLayout(this);
         root.setBackgroundColor(ThemeManager.bgColor(this));
 
-        // 1. Верхняя панель
-        RelativeLayout topBar = new RelativeLayout(this);
-        topBar.setId(ThemeManager.genId());
-        topBar.setPadding(ThemeManager.dp(this, 12), ThemeManager.dp(this, 8), ThemeManager.dp(this, 12), ThemeManager.dp(this, 8));
+        LinearLayout top = new LinearLayout(this);
+        top.setId(ThemeManager.genId());
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setPadding(ThemeManager.dp(this, 12), ThemeManager.dp(this, 8), ThemeManager.dp(this, 12), ThemeManager.dp(this, 8));
 
-        MetroCircleButton btnBack = new MetroCircleButton(this, MetroCircleButton.IconType.BACK);
-        btnBack.setId(ThemeManager.genId());
-        btnBack.setOnClickListener(v -> finish());
-        RelativeLayout.LayoutParams bklp = new RelativeLayout.LayoutParams(ThemeManager.dp(this, 32), ThemeManager.dp(this, 32));
-        bklp.addRule(RelativeLayout.CENTER_VERTICAL);
-        bklp.rightMargin = ThemeManager.dp(this, 12);
-        topBar.addView(btnBack, bklp);
-
-        btnMenu = new MetroCircleButton(this, MetroCircleButton.IconType.MENU);
-        btnMenu.setId(ThemeManager.genId());
-        btnMenu.setOnClickListener(v -> toggleQueueView());
-        RelativeLayout.LayoutParams mnLp = new RelativeLayout.LayoutParams(ThemeManager.dp(this, 32), ThemeManager.dp(this, 32));
-        mnLp.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
-        mnLp.addRule(RelativeLayout.CENTER_VERTICAL);
-        topBar.addView(btnMenu, mnLp);
+        MetroCircleButton back = new MetroCircleButton(this, MetroCircleButton.IconType.BACK);
+        back.setOnClickListener(v -> finish());
+        top.addView(back, new LinearLayout.LayoutParams(ThemeManager.dp(this, 34), ThemeManager.dp(this, 34)));
 
         headerTitleTv = new TextView(this);
-        headerTitleTv.setText(Strings.get(this, "player"));
-        headerTitleTv.setTextSize(17);
-        headerTitleTv.setTypeface(Typeface.DEFAULT_BOLD);
+        headerTitleTv.setText(Strings.get(this, "player").toUpperCase());
+        headerTitleTv.setTextSize(ThemeManager.sp(this, 17));
         headerTitleTv.setTextColor(ThemeManager.textColor(this));
-        RelativeLayout.LayoutParams htlp = new RelativeLayout.LayoutParams(-1, -2);
-        htlp.addRule(RelativeLayout.RIGHT_OF, btnBack.getId());
-        htlp.addRule(RelativeLayout.LEFT_OF, btnMenu.getId());
-        htlp.addRule(RelativeLayout.CENTER_VERTICAL);
-        topBar.addView(headerTitleTv, htlp);
+        headerTitleTv.setPadding(ThemeManager.dp(this, 12), 0, 0, 0);
+        top.addView(headerTitleTv, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        RelativeLayout.LayoutParams tplp = new RelativeLayout.LayoutParams(-1, ThemeManager.dp(this, 48));
-        tplp.addRule(RelativeLayout.ALIGN_PARENT_TOP);
-        root.addView(topBar, tplp);
+        btnMenu = new MetroCircleButton(this, MetroCircleButton.IconType.MENU);
+        btnMenu.setOnClickListener(v -> {
+            showQueue = !showQueue;
+            playerBox.setVisibility(showQueue ? View.GONE : View.VISIBLE);
+            queueBox.setVisibility(showQueue ? View.VISIBLE : View.GONE);
+        });
+        top.addView(btnMenu, new LinearLayout.LayoutParams(ThemeManager.dp(this, 34), ThemeManager.dp(this, 34)));
 
-        // 2. Экран плеера
+        RelativeLayout.LayoutParams tlp = new RelativeLayout.LayoutParams(-1, -2);
+        tlp.addRule(RelativeLayout.ALIGN_PARENT_TOP);
+        root.addView(top, tlp);
+
         playerBox = new LinearLayout(this);
         playerBox.setOrientation(LinearLayout.VERTICAL);
         playerBox.setGravity(Gravity.CENTER_HORIZONTAL);
-        int p = ThemeManager.dp(this, 24);
-        playerBox.setPadding(p, ThemeManager.dp(this, 24), p, p);
+        int pad = ThemeManager.dp(this, 24);
+        playerBox.setPadding(pad, ThemeManager.dp(this, 28), pad, pad);
 
         LinearLayout coverTile = new LinearLayout(this);
         coverTile.setGravity(Gravity.CENTER);
         coverTile.setBackgroundColor(ThemeManager.getAccentColor(this));
-        TextView noteGlyph = new TextView(this);
-        noteGlyph.setText("♫");
-        noteGlyph.setTextSize(72);
-        noteGlyph.setTextColor(0xFFFFFFFF);
-        coverTile.addView(noteGlyph);
-        int covSz = ThemeManager.dp(this, 190);
-        LinearLayout.LayoutParams cvlp = new LinearLayout.LayoutParams(covSz, covSz);
-        cvlp.topMargin = ThemeManager.dp(this, 16);
-        cvlp.bottomMargin = ThemeManager.dp(this, 28);
-        playerBox.addView(coverTile, cvlp);
+        int cSz = ThemeManager.dp(this, 180);
+        MetroGlyphView glyph = new MetroGlyphView(this, MetroGlyphView.Glyph.NOTE, 0xFFFFFFFF, 3.0f);
+        coverTile.addView(glyph, new LinearLayout.LayoutParams(ThemeManager.dp(this, 64), ThemeManager.dp(this, 64)));
+        LinearLayout.LayoutParams ctlp = new LinearLayout.LayoutParams(cSz, cSz);
+        ctlp.bottomMargin = ThemeManager.dp(this, 26);
+        playerBox.addView(coverTile, ctlp);
 
         titleTv = new TextView(this);
-        titleTv.setTextSize(22);
-        titleTv.setTypeface(Typeface.create("sans-serif-light", Typeface.BOLD));
+        titleTv.setTextSize(ThemeManager.sp(this, 22));
+        titleTv.setTypeface(ThemeManager.lightTypeface());
         titleTv.setTextColor(ThemeManager.textColor(this));
         titleTv.setGravity(Gravity.CENTER);
         titleTv.setMaxLines(2);
@@ -213,26 +97,25 @@ public class AudioPlayerActivity extends Activity implements MetroAudioManager.L
         playerBox.addView(titleTv, new LinearLayout.LayoutParams(-1, -2));
 
         artistTv = new TextView(this);
-        artistTv.setTextSize(15);
+        artistTv.setTextSize(ThemeManager.sp(this, 14));
         artistTv.setTextColor(ThemeManager.getAccentColor(this));
         artistTv.setGravity(Gravity.CENTER);
         artistTv.setSingleLine(true);
         artistTv.setEllipsize(TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams artLp = new LinearLayout.LayoutParams(-1, -2);
-        artLp.topMargin = ThemeManager.dp(this, 6);
-        artLp.bottomMargin = ThemeManager.dp(this, 28);
-        playerBox.addView(artistTv, artLp);
+        LinearLayout.LayoutParams arlp = new LinearLayout.LayoutParams(-1, -2);
+        arlp.topMargin = ThemeManager.dp(this, 4);
+        arlp.bottomMargin = ThemeManager.dp(this, 22);
+        playerBox.addView(artistTv, arlp);
 
         seekBar = new SeekBar(this);
-        int acc = ThemeManager.getAccentColor(this);
-        seekBar.getProgressDrawable().setColorFilter(acc, PorterDuff.Mode.SRC_IN);
-        seekBar.getThumb().setColorFilter(acc, PorterDuff.Mode.SRC_IN);
+        try {
+            int acc = ThemeManager.getAccentColor(this);
+            seekBar.getProgressDrawable().setColorFilter(acc, PorterDuff.Mode.SRC_IN);
+            seekBar.getThumb().setColorFilter(acc, PorterDuff.Mode.SRC_IN);
+        } catch (Exception ignored) {}
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
-                if (fromUser) {
-                    curTimeTv.setText(MetroAudioManager.fmtSec(progress / 1000));
-                }
+            @Override public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                if (fromUser) curTimeTv.setText(MetroAudioManager.fmtSec(progress / 1000));
             }
             @Override public void onStartTrackingTouch(SeekBar sb) { seeking = true; }
             @Override public void onStopTrackingTouch(SeekBar sb) {
@@ -245,55 +128,45 @@ public class AudioPlayerActivity extends Activity implements MetroAudioManager.L
         LinearLayout timeRow = new LinearLayout(this);
         timeRow.setOrientation(LinearLayout.HORIZONTAL);
         curTimeTv = new TextView(this);
-        curTimeTv.setTextSize(12);
+        curTimeTv.setTextSize(ThemeManager.sp(this, 12));
         curTimeTv.setTextColor(ThemeManager.subTextColor(this));
         totalTimeTv = new TextView(this);
-        totalTimeTv.setTextSize(12);
+        totalTimeTv.setTextSize(ThemeManager.sp(this, 12));
         totalTimeTv.setTextColor(ThemeManager.subTextColor(this));
         totalTimeTv.setGravity(Gravity.END);
         timeRow.addView(curTimeTv, new LinearLayout.LayoutParams(0, -2, 1f));
         timeRow.addView(totalTimeTv, new LinearLayout.LayoutParams(0, -2, 1f));
-        LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(-1, -2);
-        trLp.topMargin = ThemeManager.dp(this, 4);
-        trLp.bottomMargin = ThemeManager.dp(this, 26);
-        playerBox.addView(timeRow, trLp);
+        LinearLayout.LayoutParams trlp = new LinearLayout.LayoutParams(-1, -2);
+        trlp.bottomMargin = ThemeManager.dp(this, 24);
+        playerBox.addView(timeRow, trlp);
 
         LinearLayout ctrlRow = new LinearLayout(this);
         ctrlRow.setOrientation(LinearLayout.HORIZONTAL);
         ctrlRow.setGravity(Gravity.CENTER);
-
+        int bSz = ThemeManager.dp(this, 44);
         MetroCircleButton btnPrev = new MetroCircleButton(this, MetroCircleButton.IconType.PREV);
         btnPrev.setOnClickListener(v -> MetroAudioManager.prev(this));
-        int smSz = ThemeManager.dp(this, 46);
-        LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(smSz, smSz);
-        prLp.rightMargin = ThemeManager.dp(this, 24);
-        ctrlRow.addView(btnPrev, prLp);
-
         btnPlayPause = new MetroCircleButton(this, MetroCircleButton.IconType.PLAY);
         btnPlayPause.setOnClickListener(v -> MetroAudioManager.togglePlayPause(this));
-        int lgSz = ThemeManager.dp(this, 62);
-        ctrlRow.addView(btnPlayPause, new LinearLayout.LayoutParams(lgSz, lgSz));
-
         MetroCircleButton btnNext = new MetroCircleButton(this, MetroCircleButton.IconType.NEXT);
         btnNext.setOnClickListener(v -> MetroAudioManager.next(this));
-        LinearLayout.LayoutParams nxLp = new LinearLayout.LayoutParams(smSz, smSz);
-        nxLp.leftMargin = ThemeManager.dp(this, 24);
-        ctrlRow.addView(btnNext, nxLp);
 
-        playerBox.addView(ctrlRow, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(bSz, bSz);
+        pLp.rightMargin = ThemeManager.dp(this, 24);
+        ctrlRow.addView(btnPrev, pLp);
+        LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(ThemeManager.dp(this, 54), ThemeManager.dp(this, 54));
+        mLp.rightMargin = ThemeManager.dp(this, 24);
+        ctrlRow.addView(btnPlayPause, mLp);
+        ctrlRow.addView(btnNext, new LinearLayout.LayoutParams(bSz, bSz));
+        playerBox.addView(ctrlRow);
 
-        RelativeLayout.LayoutParams pxlp = new RelativeLayout.LayoutParams(-1, -1);
-        pxlp.addRule(RelativeLayout.BELOW, topBar.getId());
-        root.addView(playerBox, pxlp);
-
-        // 3. Экран очереди треков (открывается кнопкой три полоски справа сверху)
         queueBox = new LinearLayout(this);
         queueBox.setOrientation(LinearLayout.VERTICAL);
         queueBox.setVisibility(View.GONE);
-        queueBox.setPadding(ThemeManager.dp(this, 16), ThemeManager.dp(this, 6), ThemeManager.dp(this, 16), ThemeManager.dp(this, 12));
+        queueBox.setPadding(ThemeManager.dp(this, 16), ThemeManager.dp(this, 8), ThemeManager.dp(this, 16), ThemeManager.dp(this, 16));
 
         queueCountTv = new TextView(this);
-        queueCountTv.setTextSize(13);
+        queueCountTv.setTextSize(ThemeManager.sp(this, 13));
         queueCountTv.setTextColor(ThemeManager.getAccentColor(this));
         queueCountTv.setPadding(0, 0, 0, ThemeManager.dp(this, 8));
         queueBox.addView(queueCountTv);
@@ -301,37 +174,28 @@ public class AudioPlayerActivity extends Activity implements MetroAudioManager.L
         queueListView = new ListView(this);
         queueListView.setDivider(null);
         queueListView.setDividerHeight(0);
-        queueListView.setCacheColorHint(Color.TRANSPARENT);
-        queueListView.setSelector(android.R.color.transparent);
         queueAdapter = new QueueAdapter();
         queueListView.setAdapter(queueAdapter);
-        queueListView.setOnItemClickListener((parent, view, pos, id) -> {
+        queueListView.setOnItemClickListener((av, v, pos, id) -> {
             MetroAudioManager.playIndex(this, pos);
-            toggleQueueView();
+            showQueue = false;
+            playerBox.setVisibility(View.VISIBLE);
+            queueBox.setVisibility(View.GONE);
         });
         queueBox.addView(queueListView, new LinearLayout.LayoutParams(-1, 0, 1f));
 
-        RelativeLayout.LayoutParams qxlp = new RelativeLayout.LayoutParams(-1, -1);
-        qxlp.addRule(RelativeLayout.BELOW, topBar.getId());
-        root.addView(queueBox, qxlp);
+        RelativeLayout.LayoutParams bodyLp = new RelativeLayout.LayoutParams(-1, -1);
+        bodyLp.addRule(RelativeLayout.BELOW, top.getId());
+        root.addView(playerBox, bodyLp);
+        root.addView(queueBox, bodyLp);
 
-        setContentView(wrapWithSwipeBackdrop(root));
+        setContentView(root);
         MetroAudioManager.addListener(this);
         syncUi();
     }
 
-    private void toggleQueueView() {
-        showQueue = !showQueue;
-        playerBox.setVisibility(showQueue ? View.GONE : View.VISIBLE);
-        queueBox.setVisibility(showQueue ? View.VISIBLE : View.GONE);
-        headerTitleTv.setText(Strings.get(this, showQueue ? "track_queue" : "player"));
-        btnMenu.setIcon(showQueue ? MetroCircleButton.IconType.CLOSE : MetroCircleButton.IconType.MENU);
-        if (showQueue) syncUi();
-    }
-
     @Override
     protected void onDestroy() {
-        if (isFinishing() && !backdropPopped) { backdropPopped = true; ThemeManager.popBackdrop(); }
         MetroAudioManager.removeListener(this);
         super.onDestroy();
     }

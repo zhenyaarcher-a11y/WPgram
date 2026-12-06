@@ -50,4 +50,5 @@ public class MessageItem {
     public JSONObject pollJson;
     public JSONObject linkPreview;
     public JSONArray inlineButtons;
+    public JSONArray richBlocks;
 }

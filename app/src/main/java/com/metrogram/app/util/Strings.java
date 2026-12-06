@@ -23,22 +23,23 @@ public class Strings {
             case "storage_sub": return en ? "Device cache (25 GB limit)" : "Кэш устройства (лимит 25 ГБ)";
             case "accounts": return en ? "email+accounts" : "почта+учетные записи";
             case "accounts_sub": return en ? "Telegram connected (tap to switch)" : "Telegram подключен (сменить аккаунт)";
-            case "notifications": return en ? "Notifications" : "Уведомления";
+            case "notifications": return en ? "notifications" : "уведомления";
             case "notif_title": return en ? "NOTIFICATIONS" : "УВЕДОМЛЕНИЯ";
             case "notif_enable": return en ? "Enable notifications" : "Включить уведомления";
             case "notif_mentions": return en ? "Mentions & replies in muted chats" : "Упоминания и ответы в заглушенных чатах";
             case "notif_sound_hdr": return en ? "NOTIFICATION SOUND (WINDOWS MOBILE 8.X)" : "ЗВУК УВЕДОМЛЕНИЙ (WINDOWS MOBILE 8.X)";
-            case "ui_scale": return en ? "Interface scale" : "Размер интерфейса";
+            case "ui_scale": return en ? "interface scale" : "размер интерфейса";
             case "ui_scale_sub": return en ? "%d%% (tap to choose)" : "%d%% (нажмите для выбора)";
             case "scale_compact": return en ? "85% (Compact)" : "85% (Компактный)";
             case "scale_normal": return en ? "100% (Normal)" : "100% (Обычный)";
             case "scale_large": return en ? "115% (Large)" : "115% (Крупный)";
             case "scale_xlarge": return en ? "130% (Extra large)" : "130% (Очень крупный)";
-            case "logout": return en ? "Log out" : "Выйти из аккаунта";
+            case "logout": return en ? "log out" : "выйти из аккаунта";
             case "logout_sub": return en ? "Reset current session" : "Сбросить текущую сессию";
             case "logout_confirm": return en ? "Log out of your account?" : "Выйти из аккаунта?";
             case "delete_selected_chats": return en ? "Delete selected chats?" : "Удалить выбранные чаты?";
             case "yes": return en ? "Yes" : "Да";
+            case "close": return en ? "Close" : "Закрыть";
             case "cancel": return en ? "Cancel" : "Отмена";
             case "write_msg": return en ? "Write a message..." : "Напишите сообщение...";
             case "search_chat": return en ? "Search in chat..." : "Поиск в чате...";
@@ -106,12 +107,15 @@ public class Strings {
             case "video_note": return en ? "Video message" : "Видеосообщение";
             case "sticker": return en ? "Sticker" : "Стикер";
             case "file_word": return en ? "File" : "Файл";
-            case "chat_settings": return en ? "Chat settings" : "Настройки чатов";
+            case "chat_settings": return en ? "chat settings" : "настройки чатов";
             case "chat_settings_sub": return en ? "Themes, UI scale, camera, Enter" : "Темы, размер интерфейса, камера, Enter";
             case "video_rear_cam": return en ? "Start video message with rear camera" : "Начинать видеосообщение с задней камеры";
             case "send_on_enter": return en ? "Send by Enter" : "Отправка по Enter";
             case "separate_attach_btn": return en ? "Separate attach button near Send" : "Кнопка скрепки отдельно у отправки";
-            case "check_updates": return en ? "Check for updates" : "Проверить обновления";
+            case "legacy_anims": return en ? "Legacy animations" : "Старый режим анимаций";
+            case "report_bug": return en ? "report a bug" : "сообщить об ошибке";
+            case "report_bug_sub": return en ? "Open GitHub Issues" : "Открыть GitHub Issues";
+            case "check_updates": return en ? "check for updates" : "проверить обновления";
             default: return key;
         }
     }

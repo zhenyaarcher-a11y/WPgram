@@ -18,3 +18,6 @@
 
 -keepattributes Signature,InnerClasses,EnclosingMethod
 -dontwarn java.lang.invoke.**
+-dontwarn javax.annotation.**
+-dontwarn okio.**
+-dontwarn org.codehaus.mojo.animal_sniffer.**

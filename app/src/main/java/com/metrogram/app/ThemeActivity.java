@@ -1,6 +1,6 @@
 package com.metrogram.app;
 
-import android.app.Activity;
+import com.metrogram.app.ui.SwipeBackActivity;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.view.View;
@@ -14,7 +14,7 @@ import com.metrogram.app.ui.MetroCircleButton;
 import com.metrogram.app.util.Strings;
 import com.metrogram.app.util.ThemeManager;
 
-public class ThemeActivity extends Activity {
+public class ThemeActivity extends SwipeBackActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);

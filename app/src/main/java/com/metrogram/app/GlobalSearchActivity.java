@@ -1,6 +1,6 @@
 package com.metrogram.app;
 
-import android.app.Activity;
+import com.metrogram.app.ui.SwipeBackActivity;
 import android.content.Intent;
 import android.os.Bundle;
 import android.text.Editable;
@@ -17,7 +17,7 @@ import com.metrogram.app.util.ThemeManager;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-public class GlobalSearchActivity extends Activity {
+public class GlobalSearchActivity extends SwipeBackActivity {
     private LinearLayout resultsBox;
 
     @Override

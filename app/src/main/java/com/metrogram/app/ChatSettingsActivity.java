@@ -1,6 +1,6 @@
 package com.metrogram.app;
 
-import android.app.Activity;
+import com.metrogram.app.ui.SwipeBackActivity;
 import android.content.Intent;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -13,7 +13,7 @@ import com.metrogram.app.ui.MetroToggleSwitch;
 import com.metrogram.app.util.Strings;
 import com.metrogram.app.util.ThemeManager;
 
-public class ChatSettingsActivity extends Activity {
+public class ChatSettingsActivity extends SwipeBackActivity {
     private String lastThemeKey = "";
 
     @Override
@@ -47,7 +47,7 @@ public class ChatSettingsActivity extends Activity {
         top.addView(back, new LinearLayout.LayoutParams(ThemeManager.dp(this, 32), ThemeManager.dp(this, 32)));
         TextView hdr = new TextView(this);
         hdr.setText(Strings.get(this, "chat_settings"));
-        hdr.setTextSize(17);
+        hdr.setTextSize(ThemeManager.sp(this, 17));
         hdr.setTextColor(ThemeManager.textColor(this));
         hdr.setPadding(ThemeManager.dp(this, 12), 0, 0, 0);
         top.addView(hdr);
@@ -82,7 +82,7 @@ public class ChatSettingsActivity extends Activity {
         }));
 
         MetroToggleSwitch rearCamToggle = new MetroToggleSwitch(this, Strings.get(this, "video_rear_cam"));
-        rearCamToggle.setTextSize(16);
+        rearCamToggle.setTextSize(ThemeManager.sp(this, 16));
         rearCamToggle.setChecked(ThemeManager.isStartVideoRearCamera(this));
         rearCamToggle.setOnCheckedChangeListener((b, checked) -> ThemeManager.setStartVideoRearCamera(this, checked));
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
@@ -90,7 +90,7 @@ public class ChatSettingsActivity extends Activity {
         box.addView(rearCamToggle, rlp);
 
         MetroToggleSwitch enterToggle = new MetroToggleSwitch(this, Strings.get(this, "send_on_enter"));
-        enterToggle.setTextSize(16);
+        enterToggle.setTextSize(ThemeManager.sp(this, 16));
         enterToggle.setChecked(ThemeManager.isSendOnEnter(this));
         enterToggle.setOnCheckedChangeListener((b, checked) -> ThemeManager.setSendOnEnter(this, checked));
         LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(-1, -2);
@@ -98,14 +98,22 @@ public class ChatSettingsActivity extends Activity {
         box.addView(enterToggle, elp);
 
         MetroToggleSwitch attachPosToggle = new MetroToggleSwitch(this, Strings.get(this, "separate_attach_btn"));
-        attachPosToggle.setTextSize(16);
+        attachPosToggle.setTextSize(ThemeManager.sp(this, 16));
         attachPosToggle.setChecked(ThemeManager.isSeparateAttachBtn(this));
         attachPosToggle.setOnCheckedChangeListener((b, checked) -> ThemeManager.setSeparateAttachBtn(this, checked));
         LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(-1, -2);
         alp.topMargin = ThemeManager.dp(this, 6);
         box.addView(attachPosToggle, alp);
 
-        String qrTitle = Strings.isEn(this) ? "Quick reaction (double tap)" : "Быстрая реакция (двойной тап)";
+        MetroToggleSwitch legacyToggle = new MetroToggleSwitch(this, Strings.get(this, "legacy_anims"));
+        legacyToggle.setTextSize(ThemeManager.sp(this, 16));
+        legacyToggle.setChecked(ThemeManager.isLegacyAnimations(this));
+        legacyToggle.setOnCheckedChangeListener((b, checked) -> ThemeManager.setLegacyAnimations(this, checked));
+        LinearLayout.LayoutParams lglp = new LinearLayout.LayoutParams(-1, -2);
+        lglp.topMargin = ThemeManager.dp(this, 6);
+        box.addView(legacyToggle, lglp);
+
+        String qrTitle = Strings.isEn(this) ? "quick reaction (double tap)" : "быстрая реакция (двойной тап)";
         String curQr = ThemeManager.getQuickReaction(this);
         box.addView(makeSettingRow(qrTitle, curQr, v -> showQuickReactionPicker()));
 
@@ -120,14 +128,14 @@ public class ChatSettingsActivity extends Activity {
         row.setPadding(0, ThemeManager.dp(this, 12), 0, ThemeManager.dp(this, 12));
         TextView t1 = new TextView(this);
         t1.setText(title);
-        t1.setTextSize(21);
+        t1.setTextSize(ThemeManager.sp(this, 21));
         t1.setTypeface(android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL));
         t1.setTextColor(ThemeManager.textColor(this));
         row.addView(t1);
         if (sub != null && !sub.isEmpty()) {
             TextView t2 = new TextView(this);
             t2.setText(sub);
-            t2.setTextSize(13);
+            t2.setTextSize(ThemeManager.sp(this, 13));
             t2.setTextColor(ThemeManager.subTextColor(this));
             row.addView(t2);
         }
@@ -139,7 +147,7 @@ public class ChatSettingsActivity extends Activity {
         final LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
         wrap.setPadding(ThemeManager.dp(this, 14), ThemeManager.dp(this, 10), ThemeManager.dp(this, 14), ThemeManager.dp(this, 10));
-        final android.app.AlertDialog dlg = ThemeManager.alert(this)
+        final com.metrogram.app.ui.MetroDialog dlg = ThemeManager.alert(this)
             .setTitle(Strings.isEn(this) ? "Quick reaction" : "Быстрая реакция")
             .setView(wrap)
             .setNegativeButton(Strings.get(this, "cancel"), null)

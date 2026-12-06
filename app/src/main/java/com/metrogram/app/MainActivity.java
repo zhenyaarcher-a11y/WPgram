@@ -39,6 +39,7 @@ public class MainActivity extends Activity {
     private MetroPivotView pivotView;
     private HorizontalScrollView pivotHeaderScroll;
     private LinearLayout pivotHeaderRow;
+    private TextView appTitleTv;
     private String lastHomeSignature = "";
     private String lastThemeKey = "";
     private LinearLayout profTabContent;
@@ -52,6 +53,8 @@ public class MainActivity extends Activity {
     private final List<ChatItem> groupsList = new ArrayList<>();
     private final List<ChatItem> channelsList = new ArrayList<>();
     private ChatListAdapter chatsAdapter, groupsAdapter, channelsAdapter;
+    private ListView chatsListView;
+    private boolean homeTurnstilePlayed = false;
 
     private LinearLayout selectionBar;
     private TextView selCountTv;
@@ -60,6 +63,7 @@ public class MainActivity extends Activity {
 
     private MetroCircleButton btnSearch, btnActionDynamic, btnCreate;
     private LinearLayout bottomBar, bottomNormalRow, bottomSelectRow;
+    private boolean launchingChild = false;
     private boolean lastSelectModeUi = false;
     private int currentPage = 0;
     private boolean isTabletMode = false;
@@ -97,7 +101,7 @@ public class MainActivity extends Activity {
         lastThemeKey = ThemeManager.isLight(this) + ":" + ThemeManager.getAccentHex(this) + ":" + ThemeManager.getLang(this) + ":" + ThemeManager.getUiScale(this);
         buildUi();
         requestRuntimePermissions();
-        com.metrogram.app.util.UpdateChecker.check(this, false);
+        handler.postDelayed(() -> com.metrogram.app.util.UpdateChecker.check(this, false), 1200);
         try { if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(new Intent(this, MetrogramNotifyService.class)); else startService(new Intent(this, MetrogramNotifyService.class)); } catch (Exception ignored) {}
     }
 
@@ -132,7 +136,25 @@ public class MainActivity extends Activity {
             recreate();
             return;
         }
+        launchingChild = false;
         ThemeManager.applyWindowBars(this);
+        com.metrogram.app.util.UpdateChecker.onResume(this);
+        boolean fromSwipe = ThemeManager.returningFromSwipe;
+        ThemeManager.returningFromSwipe = false;
+        if (bottomBar != null && !isTabletMode) {
+            if (!ThemeManager.lastScreenHadBottomBar) {
+                com.metrogram.app.ui.MetroTurnstile.animateBarSlideIn(bottomBar);
+            } else if (fromSwipe) {
+                com.metrogram.app.ui.MetroTurnstile.resetBarImmediate(bottomBar);
+            } else {
+                com.metrogram.app.ui.MetroTurnstile.animateBarButtonsIn(bottomBar);
+            }
+            ThemeManager.lastScreenHadBottomBar = true;
+        }
+        if (ThemeManager.pendingResumeTurnstile && !ThemeManager.isLegacyAnimations(this)) {
+            ThemeManager.pendingResumeTurnstile = false;
+            playHomeTurnstile();
+        }
         if (localActMgr != null) {
             try { localActMgr.dispatchResume(); } catch (Exception ignored) {}
         }
@@ -181,6 +203,34 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public void startActivityForResult(Intent intent, int requestCode, Bundle options) {
+        String cls = (intent != null && intent.getComponent() != null) ? intent.getComponent().getClassName() : "";
+        boolean internal = intent != null && intent.getComponent() != null && getPackageName().equals(intent.getComponent().getPackageName());
+        boolean targetHasBar = cls.endsWith(".ChatActivity") || cls.endsWith(".ChatInfoActivity") || cls.endsWith(".MediaViewerActivity") || cls.endsWith(".ReportBugActivity");
+        if (internal && bottomBar != null && !isTabletMode && !ThemeManager.isLegacyAnimations(this) && !launchingChild) {
+            launchingChild = true;
+            ThemeManager.captureBackdrop(this);
+            ThemeManager.lastScreenHadBottomBar = targetHasBar;
+            Runnable launch = () -> {
+                MainActivity.super.startActivityForResult(intent, requestCode, options);
+                overridePendingTransition(0, 0);
+            };
+            if (targetHasBar) {
+                com.metrogram.app.ui.MetroTurnstile.animateBarButtonsOut(bottomBar, launch);
+            } else {
+                com.metrogram.app.ui.MetroTurnstile.animateBarSlideOut(bottomBar, launch);
+            }
+            return;
+        }
+        ThemeManager.captureBackdrop(this);
+        if (internal) ThemeManager.lastScreenHadBottomBar = targetHasBar;
+        super.startActivityForResult(intent, requestCode, options);
+        if (internal) {
+            overridePendingTransition(0, 0);
+        }
+    }
+
+    @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         if (localActMgr != null) {
             Activity cur = localActMgr.getCurrentActivity();
@@ -204,8 +254,9 @@ public class MainActivity extends Activity {
         header.setPadding(ThemeManager.dp(this, 16), ThemeManager.dp(this, 10), ThemeManager.dp(this, 12), 0);
 
         TextView appTitle = new TextView(this);
+        appTitleTv = appTitle;
         appTitle.setText("TELEGRAM");
-        appTitle.setTextSize(12);
+        appTitle.setTextSize(ThemeManager.sp(this, 12));
         if (android.os.Build.VERSION.SDK_INT >= 21) appTitle.setLetterSpacing(0.18f);
         appTitle.setTextColor(ThemeManager.subTextColor(this));
         header.addView(appTitle);
@@ -218,7 +269,7 @@ public class MainActivity extends Activity {
         selectionBar.setPadding(0, ThemeManager.dp(this, 6), 0, 0);
 
         selCountTv = new TextView(this);
-        selCountTv.setTextSize(22);
+        selCountTv.setTextSize(ThemeManager.sp(this, 22));
         selCountTv.setTextColor(ThemeManager.getAccentColor(this));
         selectionBar.addView(selCountTv, new LinearLayout.LayoutParams(0, -2, 1f));
         header.addView(selectionBar);
@@ -234,7 +285,7 @@ public class MainActivity extends Activity {
             final int idx = i;
             TextView tv = new TextView(this);
             tv.setText(Strings.get(this, keys[i]));
-            tv.setTextSize(32);
+            tv.setTextSize(ThemeManager.sp(this, 32));
             tv.setSingleLine(true);
             tv.setMaxLines(1);
             tv.setTypeface(ThemeManager.lightTypeface());
@@ -249,7 +300,8 @@ public class MainActivity extends Activity {
         pivotHeaderScroll.addView(pivotHeaderRow, new ViewGroup.LayoutParams(-2, -2));
         header.addView(pivotHeaderScroll, new LinearLayout.LayoutParams(-1, -2));
 
-        RelativeLayout.LayoutParams hlp = new RelativeLayout.LayoutParams(-1, ThemeManager.dp(this, 92));
+        header.setPadding(ThemeManager.dp(this, 16), ThemeManager.dp(this, 10), ThemeManager.dp(this, 12), ThemeManager.dp(this, 6));
+        RelativeLayout.LayoutParams hlp = new RelativeLayout.LayoutParams(-1, -2);
         hlp.addRule(RelativeLayout.ALIGN_PARENT_TOP);
         root.addView(header, hlp);
 
@@ -308,7 +360,8 @@ public class MainActivity extends Activity {
         groupsAdapter = new ChatListAdapter(groupsList);
         channelsAdapter = new ChatListAdapter(channelsList);
 
-        pivotView.addView(makeChatListView(chatsAdapter));
+        chatsListView = makeChatListView(chatsAdapter);
+        pivotView.addView(chatsListView);
         pivotView.addView(makeChatListView(groupsAdapter));
         pivotView.addView(makeChatListView(channelsAdapter));
         pivotView.addView(buildProfileTab());
@@ -339,6 +392,19 @@ public class MainActivity extends Activity {
         plp.addRule(RelativeLayout.ABOVE, bottomBar.getId());
         root.addView(pivotView, plp);
 
+        if (!ThemeManager.isLegacyAnimations(this)) {
+            header.setAlpha(0f);
+            header.getViewTreeObserver().addOnGlobalLayoutListener(new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
+                @Override
+                public void onGlobalLayout() {
+                    if (header.getHeight() <= 0) return;
+                    header.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+                    header.setAlpha(1f);
+                    com.metrogram.app.ui.MetroTurnstile.playEnter(
+                        java.util.Arrays.asList((View) appTitleTv, (View) pivotHeaderRow), 40, 35);
+                }
+            });
+        }
         homeLoader = new Win10DotsLoaderView(this);
         RelativeLayout.LayoutParams hldlp = new RelativeLayout.LayoutParams(ThemeManager.dp(this, 36), ThemeManager.dp(this, 36));
         hldlp.addRule(RelativeLayout.CENTER_IN_PARENT);
@@ -453,7 +519,6 @@ public class MainActivity extends Activity {
             } else if (isTabletMode) {
                 openChatInSplitPane(it.cid, it.title, it.type);
             } else {
-                ThemeManager.captureBackdrop(this);
                 Intent intent = new Intent(this, ChatActivity.class);
                 intent.putExtra("cid", it.cid);
                 intent.putExtra("title", it.title);
@@ -548,6 +613,8 @@ public class MainActivity extends Activity {
             v -> startActivity(new Intent(this, AuthActivity.class))));
 
         box.addView(makeSettingRow(Strings.get(this, "check_updates"), "GitHub • v" + com.metrogram.app.util.UpdateChecker.getCurrentVersion(this), v -> com.metrogram.app.util.UpdateChecker.check(this, true)));
+        box.addView(makeSettingRow(Strings.get(this, "report_bug"), Strings.get(this, "report_bug_sub"),
+            v -> startActivity(new Intent(this, ReportBugActivity.class))));
         box.addView(makeSettingRow(Strings.get(this, "logout"), Strings.get(this, "logout_sub"), v -> {
             ThemeManager.alert(this)
                 .setMessage(Strings.get(this, "logout_confirm"))
@@ -560,8 +627,117 @@ public class MainActivity extends Activity {
                 .show();
         }));
 
+        TextView secretWpTv = new TextView(this);
+        secretWpTv.setText("WPgram");
+        secretWpTv.setTextSize(14);
+        secretWpTv.setGravity(Gravity.CENTER_HORIZONTAL);
+        secretWpTv.setTextColor(ThemeManager.isLight(this) ? 0xFF888888 : 0xFF555555);
+        secretWpTv.setPadding(0, ThemeManager.dp(this, 24), 0, ThemeManager.dp(this, 18));
+        final int[] wpTaps = {0};
+        final long[] wpLastTap = {0L};
+        secretWpTv.setOnClickListener(v -> {
+            long now = android.os.SystemClock.uptimeMillis();
+            if (now - wpLastTap[0] > 2500L) wpTaps[0] = 0;
+            wpLastTap[0] = now;
+            wpTaps[0]++;
+            if (wpTaps[0] >= 10) {
+                wpTaps[0] = 0;
+                showSecretSettingsDialog();
+            }
+        });
+        LinearLayout.LayoutParams swlp = new LinearLayout.LayoutParams(-1, -2);
+        swlp.topMargin = ThemeManager.dp(this, 12);
+        box.addView(secretWpTv, swlp);
+
         sv.addView(box);
         return sv;
+    }
+
+    private void showSecretSettingsDialog() {
+        boolean en = Strings.isEn(this);
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(ThemeManager.dp(this, 16), ThemeManager.dp(this, 10), ThemeManager.dp(this, 16), ThemeManager.dp(this, 10));
+
+        com.metrogram.app.ui.MetroToggleSwitch demoToggle = new com.metrogram.app.ui.MetroToggleSwitch(
+            this, en ? "Demo mode" : "Демо-режим");
+        demoToggle.setTextSize(17);
+        demoToggle.setChecked(ThemeManager.isDemoMode(this));
+        demoToggle.setOnCheckedChangeListener((b, checked) -> {
+            ThemeManager.setDemoMode(this, checked);
+            lastHomeSignature = "";
+            profLoaded = false;
+            chatsList.clear();
+            groupsList.clear();
+            channelsList.clear();
+            loadCachedHome();
+            loadHomeData();
+            loadMyProfile();
+            if (isTabletMode) showTabletEmptyState();
+        });
+        wrap.addView(demoToggle);
+
+        TextView hint = new TextView(this);
+        hint.setText(en
+            ? "Hides personal chats and profile, showing sample Metro conversations instead."
+            : "Скрывает личные переписки и профиль, показывая демонстрационные чаты.");
+        hint.setTextSize(13);
+        hint.setTextColor(ThemeManager.subTextColor(this));
+        hint.setPadding(0, ThemeManager.dp(this, 8), 0, 0);
+        wrap.addView(hint);
+
+        ThemeManager.alert(this)
+            .setTitle(en ? "Secret Settings" : "Секретные настройки")
+            .setView(wrap)
+            .setPositiveButton(Strings.get(this, "close"), null)
+            .show();
+    }
+
+    private void applyDemoHome() {
+        if ("__demo__".equals(lastHomeSignature) && !chatsList.isEmpty()) return;
+        lastHomeSignature = "__demo__";
+        boolean en = Strings.isEn(this);
+        chatsList.clear();
+        groupsList.clear();
+        channelsList.clear();
+
+        chatsList.add(makeDemoChat("demo_saved", en ? "Saved Messages" : "Избранное",
+            en ? "Notes, links and ideas" : "Заметки, ссылки и идеи", "12:40", "private", 0, true));
+        chatsList.add(makeDemoChat("demo_1", en ? "Alex Mercer" : "Алексей Воронцов",
+            en ? "Checked out the Metro UI? Feels like Lumia!" : "Оценил новый дизайн Metro? Выглядит как Lumia!", "14:22", "private", 2, false));
+        chatsList.add(makeDemoChat("demo_2", en ? "Maria Vance" : "Мария Соколова",
+            en ? "Let's meet at 6 PM near the coffee shop" : "Встречаемся в 18:00 у кофейни", "13:05", "private", 0, false));
+        chatsList.add(makeDemoChat("demo_3", "WPgram Support",
+            en ? "Build 1.8.56 is ready for testing" : "Сборка 1.8.56 готова к тесту", en ? "Yesterday" : "Вчера", "private", 1, false));
+        chatsList.add(makeDemoChat("demo_4", en ? "Daniel Brooks" : "Дмитрий Орлов",
+            en ? "Sent tile mockups for the start screen" : "Скинул макеты плиток для главного экрана", en ? "Mon" : "Пн", "private", 0, false));
+
+        groupsList.add(makeDemoChat("demo_g1", "Windows Phone Club",
+            en ? "Max: Lumia 930 is still iconic" : "Максим: Lumia 930 до сих пор топ", "14:10", "supergroup", 5, false));
+        groupsList.add(makeDemoChat("demo_g2", en ? "Design & UI" : "Дизайн и UI",
+            en ? "Elena: Updated Segoe / sans-serif-light" : "Елена: Обновили шрифты sans-serif-light", "11:30", "group", 0, false));
+
+        channelsList.add(makeDemoChat("demo_c1", "WPgram Dev Blog",
+            en ? "New release with Turnstile animations & Demo Mode" : "Новый релиз с анимациями Turnstile и демо-режимом", "12:00", "channel", 1, false));
+        channelsList.add(makeDemoChat("demo_c2", "Metro Minimalism",
+            en ? "WP8 accent color palette showcase" : "Подборка цветовых акцентов WP8", en ? "Yesterday" : "Вчера", "channel", 0, false));
+
+        chatsAdapter.notifyDataSetChanged();
+        groupsAdapter.notifyDataSetChanged();
+        channelsAdapter.notifyDataSetChanged();
+        if (homeLoader != null) homeLoader.setVisibility(View.GONE);
+    }
+
+    private ChatItem makeDemoChat(String cid, String title, String preview, String time, String type, int unread, boolean isSaved) {
+        ChatItem it = new ChatItem();
+        it.cid = cid;
+        it.title = title;
+        it.preview = preview;
+        it.lastTs = System.currentTimeMillis() / 1000L;
+        it.type = type;
+        it.unreadCount = unread;
+        it.isSaved = isSaved;
+        return it;
     }
 
     private View makeSettingRow(String title, String sub, View.OnClickListener l) {
@@ -570,13 +746,13 @@ public class MainActivity extends Activity {
         row.setPadding(0, ThemeManager.dp(this, 12), 0, ThemeManager.dp(this, 12));
         TextView t1 = new TextView(this);
         t1.setText(title);
-        t1.setTextSize(24);
+        t1.setTextSize(ThemeManager.sp(this, 22));
         t1.setTypeface(ThemeManager.lightTypeface());
         t1.setTextColor(ThemeManager.textColor(this));
 
         TextView t2 = new TextView(this);
         t2.setText(sub);
-        t2.setTextSize(13);
+        t2.setTextSize(ThemeManager.sp(this, 13));
         t2.setTextColor(ThemeManager.getAccentColor(this));
 
         row.addView(t1);
@@ -633,7 +809,7 @@ public class MainActivity extends Activity {
                                 it.putExtra("type", j.optString("type", isChan ? "channel" : "supergroup"));
                                 startActivity(it);
                             } else {
-                                android.widget.Toast.makeText(this, "Не удалось создать", android.widget.Toast.LENGTH_SHORT).show();
+                                android.widget.Toast.makeText(this, (Strings.isEn(this) ? "Failed to create" : "Не удалось создать"), android.widget.Toast.LENGTH_SHORT).show();
                             }
                         });
                     })
@@ -718,6 +894,10 @@ public class MainActivity extends Activity {
         chatsAdapter.notifyDataSetChanged();
         groupsAdapter.notifyDataSetChanged();
         channelsAdapter.notifyDataSetChanged();
+        if (!homeTurnstilePlayed && !chatsList.isEmpty() && chatsListView != null) {
+            homeTurnstilePlayed = true;
+            com.metrogram.app.ui.MetroTurnstile.playListRowsEnter(chatsListView, 60);
+        }
         if (homeLoader != null) {
             boolean empty = chatsList.isEmpty() && groupsList.isEmpty() && channelsList.isEmpty();
             homeLoader.setVisibility(empty ? View.VISIBLE : View.GONE);
@@ -775,6 +955,7 @@ public class MainActivity extends Activity {
     }
 
     private void loadCachedHome() {
+        if (ThemeManager.isDemoMode(this)) { applyDemoHome(); return; }
         if (!chatsList.isEmpty() || !groupsList.isEmpty() || !channelsList.isEmpty()) return;
         String cached = getSharedPreferences("metrogram_cache", MODE_PRIVATE).getString("home_json", null);
         if (cached != null) {
@@ -794,7 +975,18 @@ public class MainActivity extends Activity {
         channelsAdapter.notifyDataSetChanged();
     }
 
+    private void playHomeTurnstile() {
+        if (appTitleTv != null && pivotHeaderRow != null) {
+            com.metrogram.app.ui.MetroTurnstile.playEnter(
+                java.util.Arrays.asList((View) appTitleTv, (View) pivotHeaderRow), 16, 35);
+        }
+        if (chatsListView != null) {
+            com.metrogram.app.ui.MetroTurnstile.playListRowsEnter(chatsListView, 50);
+        }
+    }
+
     private void loadHomeData() {
+        if (ThemeManager.isDemoMode(this)) { applyDemoHome(); return; }
         ApiClient.getJson(this, "/get_home_json", (code, json, err) -> {
             if (code == 200 && json != null) {
                 getSharedPreferences("metrogram_cache", MODE_PRIVATE).edit().putString("home_json", json.toString()).apply();
@@ -819,11 +1011,28 @@ public class MainActivity extends Activity {
             it.mentionsCount = o.optInt("mentions_count", 0);
             it.pinned = o.optBoolean("pinned", false);
             it.muted = o.optBoolean("muted", false);
+            it.isSaved = o.optBoolean("is_saved", false);
+            if (it.isSaved) {
+                it.title = Strings.isEn(this) ? "Saved Messages" : "Избранное";
+                if (it.preview == null || it.preview.isEmpty()) {
+                    it.preview = Strings.isEn(this) ? "Saved messages" : "Сохранённые сообщения";
+                }
+            }
             dst.add(it);
         }
     }
 
     private void loadMyProfile() {
+        if (ThemeManager.isDemoMode(this)) {
+            profLoaded = true;
+            myUid = "demo_me";
+            myProfName.setText("WPgram Demo");
+            myProfSub.setText("@wpgram_demo");
+            myProfBio.setText(Strings.isEn(this) ? "Windows Phone 8 Metro Client" : "Клиент в стиле Windows Phone 8");
+            myProfAvatar.setImageDrawable(null);
+            selectProfileTab(activeProfTab);
+            return;
+        }
         ApiClient.getJson(this, "/get_my_profile", (code, json, err) -> {
             if (code == 200 && json != null) {
                 profLoaded = true;
@@ -878,7 +1087,7 @@ public class MainActivity extends Activity {
             for (int i = 0; i < items.length(); i++) {
                 JSONObject it = items.optJSONObject(i);
                 if (it == null) continue;
-                String t = it.optString("title", "Элемент");
+                String t = it.optString("title", (Strings.isEn(this) ? "Item" : "Элемент"));
                 String dt = it.optString("date", "");
                 String thumb = it.optString("thumb", "");
                 int stars = it.optInt("stars", 0);
@@ -942,7 +1151,7 @@ public class MainActivity extends Activity {
 
                 ImageView av = new ImageView(MainActivity.this);
                 av.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                int avSz = ThemeManager.dp(MainActivity.this, 50);
+                int avSz = ThemeManager.dp(MainActivity.this, 52);
                 LinearLayout.LayoutParams avlp = new LinearLayout.LayoutParams(avSz, avSz);
                 avlp.rightMargin = ThemeManager.dp(MainActivity.this, 12);
                 row.addView(av, avlp);
@@ -950,13 +1159,13 @@ public class MainActivity extends Activity {
                 LinearLayout mid = new LinearLayout(MainActivity.this);
                 mid.setOrientation(LinearLayout.VERTICAL);
                 TextView tTv = new TextView(MainActivity.this);
-                tTv.setTextSize(20);
+                tTv.setTextSize(ThemeManager.sp(MainActivity.this, 20));
                 tTv.setTypeface(ThemeManager.lightTypeface());
                 tTv.setSingleLine(true);
                 tTv.setEllipsize(TextUtils.TruncateAt.END);
 
                 TextView pTv = new TextView(MainActivity.this);
-                pTv.setTextSize(13);
+                pTv.setTextSize(ThemeManager.sp(MainActivity.this, 13.5f));
                 pTv.setSingleLine(true);
                 pTv.setEllipsize(TextUtils.TruncateAt.END);
                 mid.addView(tTv);
@@ -1028,14 +1237,43 @@ public class MainActivity extends Activity {
                 infoIt.putExtra("type", it.type);
                 startActivity(infoIt);
             });
-            final String cidSnap = it.cid;
-            ApiClient.loadImage(MainActivity.this, "/avatar?id=" + ApiClient.enc(cidSnap), true, bmp -> {
-                if (bmp != null && cidSnap.equals(h.av.getTag())) {
-                    h.av.setImageBitmap(bmp);
-                }
-            });
+            if (it.isSaved) {
+                h.av.setImageBitmap(getSavedBookmarkBitmap(ThemeManager.dp(MainActivity.this, 50)));
+            } else if (it.cid != null && it.cid.startsWith("demo_")) {
+                h.av.setImageDrawable(null);
+            } else {
+                final String cidSnap = it.cid;
+                ApiClient.loadImage(MainActivity.this, "/avatar?id=" + ApiClient.enc(cidSnap), true, bmp -> {
+                    if (bmp != null && cidSnap.equals(h.av.getTag())) {
+                        h.av.setImageBitmap(bmp);
+                    }
+                });
+            }
             return convertView;
         }
+    }
+
+    private android.graphics.Bitmap savedBookmarkBmp;
+    private android.graphics.Bitmap getSavedBookmarkBitmap(int sz) {
+        if (savedBookmarkBmp != null && !savedBookmarkBmp.isRecycled()) return savedBookmarkBmp;
+        android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(sz, sz, android.graphics.Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas c = new android.graphics.Canvas(b);
+        android.graphics.Paint pt = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        pt.setColor(0xFFFFFFFF);
+        pt.setStyle(android.graphics.Paint.Style.STROKE);
+        pt.setStrokeWidth(Math.max(2f, sz * 0.06f));
+        pt.setStrokeJoin(android.graphics.Paint.Join.MITER);
+        android.graphics.Path path = new android.graphics.Path();
+        float l = sz * 0.32f, r = sz * 0.68f, t = sz * 0.24f, bot = sz * 0.78f, mid = sz * 0.50f, notch = sz * 0.63f;
+        path.moveTo(l, t);
+        path.lineTo(r, t);
+        path.lineTo(r, bot);
+        path.lineTo(mid, notch);
+        path.lineTo(l, bot);
+        path.close();
+        c.drawPath(path, pt);
+        savedBookmarkBmp = b;
+        return b;
     }
 
     static class ViewHolder {

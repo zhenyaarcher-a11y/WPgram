@@ -1,6 +1,6 @@
 package com.metrogram.app;
 
-import android.app.Activity;
+import com.metrogram.app.ui.SwipeBackActivity;
 import android.content.Intent;
 import android.graphics.Typeface;
 import android.os.Bundle;
@@ -14,8 +14,9 @@ import com.metrogram.app.ui.MetroCircleButton;
 import com.metrogram.app.util.Strings;
 import com.metrogram.app.util.ThemeManager;
 
-public class WelcomeLangActivity extends Activity {
+public class WelcomeLangActivity extends SwipeBackActivity {
     private boolean fromSettings = false;
+    @Override protected boolean isSwipeBackEnabled() { return fromSettings; }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {

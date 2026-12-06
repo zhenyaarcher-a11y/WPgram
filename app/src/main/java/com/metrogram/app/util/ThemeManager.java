@@ -70,11 +70,15 @@ public class ThemeManager {
     }
 
     public static String getLang(Context c) {
-        return prefs(c).getString("app_lang", "ru");
+        String l = prefs(c).getString("app_lang", "ru");
+        com.metrogram.app.net.TdLibEngine.isEnglish = "en".equals(l);
+        return l;
     }
 
     public static void setLang(Context c, String lang) {
-        prefs(c).edit().putString("app_lang", "en".equals(lang) ? "en" : "ru").putBoolean("lang_chosen", true).apply();
+        boolean en = "en".equals(lang);
+        com.metrogram.app.net.TdLibEngine.isEnglish = en;
+        prefs(c).edit().putString("app_lang", en ? "en" : "ru").putBoolean("lang_chosen", true).apply();
     }
 
     public static boolean isLangChosen(Context c) {
@@ -112,13 +116,28 @@ public class ThemeManager {
         }
     }
 
-    public static android.app.AlertDialog.Builder alert(Context c) {
-        if (Build.VERSION.SDK_INT >= 21) {
-            return new android.app.AlertDialog.Builder(c, isLight(c)
-                ? android.R.style.Theme_Material_Light_Dialog_Alert
-                : android.R.style.Theme_Material_Dialog_Alert);
-        }
-        return new android.app.AlertDialog.Builder(c);
+    public static com.metrogram.app.ui.MetroDialog.Builder alert(Context c) {
+        return new com.metrogram.app.ui.MetroDialog.Builder(c);
+    }
+
+    public static volatile boolean pendingResumeTurnstile = false;
+    public static volatile boolean lastScreenHadBottomBar = true;
+    public static volatile boolean returningFromSwipe = false;
+
+    public static boolean isDemoMode(Context c) {
+        return prefs(c).getBoolean("demo_mode", false);
+    }
+
+    public static void setDemoMode(Context c, boolean demo) {
+        prefs(c).edit().putBoolean("demo_mode", demo).apply();
+    }
+
+    public static boolean isLegacyAnimations(Context c) {
+        return prefs(c).getBoolean("legacy_anims", false);
+    }
+
+    public static void setLegacyAnimations(Context c, boolean legacy) {
+        prefs(c).edit().putBoolean("legacy_anims", legacy).apply();
     }
 
     public static float getUiScale(Context c) {
@@ -145,6 +164,10 @@ public class ThemeManager {
         return c.getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
     }
 
+    public static float sp(Context c, float baseSp) {
+        return baseSp * getUiScale(c);
+    }
+
     public static int dp(Context c, float v) {
         return Math.round(v * c.getResources().getDisplayMetrics().density * getUiScale(c));
     }
@@ -168,7 +191,7 @@ public class ThemeManager {
             int h = v.getHeight();
             if (w <= 0 || h <= 0) return;
 
-            float sharpScale = 0.35f;
+            float sharpScale = 0.50f;
             int sw = Math.max(1, Math.round(w * sharpScale));
             int sh = Math.max(1, Math.round(h * sharpScale));
             android.graphics.Bitmap sharp = android.graphics.Bitmap.createBitmap(sw, sh, android.graphics.Bitmap.Config.RGB_565);
@@ -177,7 +200,7 @@ public class ThemeManager {
             cs.scale(sharpScale, sharpScale);
             v.draw(cs);
 
-            float blurScale = 0.15f;
+            float blurScale = 0.20f;
             int bw = Math.max(1, Math.round(w * blurScale));
             int bh = Math.max(1, Math.round(h * blurScale));
             android.graphics.Bitmap blurred = android.graphics.Bitmap.createBitmap(bw, bh, android.graphics.Bitmap.Config.ARGB_8888);
@@ -188,7 +211,7 @@ public class ThemeManager {
             fastBoxBlur(blurred, 8);
 
             BACKDROPS.add(new BackdropPair(sharp, blurred));
-            if (BACKDROPS.size() > 2) {
+            if (BACKDROPS.size() > 6) {
                 BackdropPair old = BACKDROPS.remove(0);
                 if (old != null) {
                     // let GC collect

@@ -1,6 +1,6 @@
 package com.metrogram.app;
 
-import android.app.Activity;
+import com.metrogram.app.ui.SwipeBackActivity;
 import android.os.Bundle;
 import android.widget.Button;
 import android.widget.EditText;
@@ -11,7 +11,7 @@ import com.metrogram.app.ui.MetroCircleButton;
 import com.metrogram.app.util.Strings;
 import com.metrogram.app.util.ThemeManager;
 
-public class EditProfileActivity extends Activity {
+public class EditProfileActivity extends SwipeBackActivity {
     private EditText fnEd, lnEd, bioEd, userEd;
 
     @Override

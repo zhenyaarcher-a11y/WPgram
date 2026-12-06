@@ -50,7 +50,7 @@
         <activity android:name=".WelcomeLangActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" />
         <activity android:name=".AuthActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".MainActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" />
-        <activity android:name=".ChatActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".ChatActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" android:windowSoftInputMode="stateAlwaysHidden|adjustResize" />
         <activity android:name=".MediaViewerActivity" />
         <activity android:name=".GalleryPickerActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".ChatInfoActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" />
@@ -63,6 +63,8 @@
         <activity android:name=".CreateChatActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".ForwardActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" />
         <activity android:name=".AudioPlayerActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" />
+        <activity android:name=".ReportBugActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".DateJumpActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" />
             <receiver android:name=".NotificationActionReceiver" android:exported="false" />
         <service android:name=".MetrogramNotifyService" android:exported="false" android:stopWithTask="false" android:foregroundServiceType="dataSync" />
         <service android:name=".MetroAudioService" android:exported="false" android:stopWithTask="false" android:foregroundServiceType="mediaPlayback" />

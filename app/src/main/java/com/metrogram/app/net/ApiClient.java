@@ -261,6 +261,36 @@ public class ApiClient {
         });
     }
 
+    public static void loadFullImage(final Context ctx, final String pathAndQuery, final boolean saveDisk, final ImageCallback cb) {
+        IMG_POOL.execute(() -> {
+            Bitmap bmp = saveDisk ? DiskCacheManager.get(ctx).getFullDisk(pathAndQuery) : null;
+            if (bmp == null) {
+                try {
+                    URL url = new URL(getServerUrl(ctx) + pathAndQuery);
+                    HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                    conn.setConnectTimeout(6000);
+                    conn.setReadTimeout(30000);
+                    String ck = getCookie(ctx);
+                    if (!ck.isEmpty()) conn.setRequestProperty("Cookie", ck);
+                    if (conn.getResponseCode() == 200) {
+                        InputStream is = conn.getInputStream();
+                        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+                        is.close();
+                        byte[] raw = bos.toByteArray();
+                        if (saveDisk) DiskCacheManager.get(ctx).saveRawOnly(pathAndQuery, raw);
+                        bmp = DiskCacheManager.decodeFullSampled(raw);
+                    }
+                    conn.disconnect();
+                } catch (Throwable ignored) {}
+            }
+            final Bitmap res = bmp;
+            MAIN.post(() -> { if (cb != null) cb.onBitmap(res); });
+        });
+    }
+
     public static void loadImage(final Context ctx, final String pathAndQuery, final boolean useCache, final ImageCallback cb) {
         if (useCache) {
             Bitmap mem = DiskCacheManager.get(ctx).getMem(pathAndQuery);
@@ -287,7 +317,7 @@ public class ApiClient {
                         while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
                         is.close();
                         byte[] raw = bos.toByteArray();
-                        int maxDim = (pathAndQuery.startsWith("/sticker_pack_thumb") || pathAndQuery.startsWith("/avatar")) ? 144 : 768;
+                        int maxDim = (pathAndQuery.startsWith("/sticker_pack_thumb") || pathAndQuery.startsWith("/avatar")) ? 144 : (pathAndQuery.contains("thumb=1") ? 240 : 768);
                         if (useCache) {
                             DiskCacheManager.get(ctx).put(pathAndQuery, raw, maxDim);
                             bmp = DiskCacheManager.get(ctx).getMem(pathAndQuery);
