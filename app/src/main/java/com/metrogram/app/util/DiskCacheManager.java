@@ -36,7 +36,7 @@ public class DiskCacheManager {
     private String hashKey(String key) {
         try {
             MessageDigest md = MessageDigest.getInstance("MD5");
-            byte[] b = md.digest(key.getBytes("UTF-8"));
+            byte[] b = md.digest(("v3:" + key).getBytes("UTF-8"));
             StringBuilder sb = new StringBuilder();
             for (byte x : b) sb.append(String.format("%02x", x & 0xff));
             return sb.toString();

@@ -126,7 +126,7 @@ public class ApiClient {
             String body = "";
             String err = null;
             try {
-                URL url = new URL(getServerUrl(ctx) + pathAndQuery);
+                URL url = new URL((pathAndQuery.startsWith("http://") || pathAndQuery.startsWith("https://")) ? pathAndQuery : (getServerUrl(ctx) + pathAndQuery));
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                 conn.setRequestMethod("POST");
                 conn.setDoOutput(true);
@@ -224,7 +224,7 @@ public class ApiClient {
                     outFile = target;
                 } else {
                     tmpFile = new java.io.File(dir, name + ".tmp");
-                    URL url = new URL(getServerUrl(ctx) + pathAndQuery);
+                    URL url = new URL((pathAndQuery.startsWith("http://") || pathAndQuery.startsWith("https://")) ? pathAndQuery : (getServerUrl(ctx) + pathAndQuery));
                     HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                     conn.setConnectTimeout(10000);
                     conn.setReadTimeout(60000);
@@ -266,7 +266,7 @@ public class ApiClient {
             Bitmap bmp = saveDisk ? DiskCacheManager.get(ctx).getFullDisk(pathAndQuery) : null;
             if (bmp == null) {
                 try {
-                    URL url = new URL(getServerUrl(ctx) + pathAndQuery);
+                    URL url = new URL((pathAndQuery.startsWith("http://") || pathAndQuery.startsWith("https://")) ? pathAndQuery : (getServerUrl(ctx) + pathAndQuery));
                     HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                     conn.setConnectTimeout(6000);
                     conn.setReadTimeout(30000);
@@ -292,7 +292,8 @@ public class ApiClient {
     }
 
     public static void loadImage(final Context ctx, final String pathAndQuery, final boolean useCache, final ImageCallback cb) {
-        if (useCache) {
+        final boolean cacheOk = useCache && (!pathAndQuery.contains("file_id=td_") || pathAndQuery.contains("&u="));
+        if (cacheOk) {
             Bitmap mem = DiskCacheManager.get(ctx).getMem(pathAndQuery);
             if (mem != null) {
                 if (cb != null) cb.onBitmap(mem);
@@ -300,10 +301,10 @@ public class ApiClient {
             }
         }
         IMG_POOL.execute(() -> {
-            Bitmap bmp = useCache ? DiskCacheManager.get(ctx).getDisk(pathAndQuery) : null;
+            Bitmap bmp = cacheOk ? DiskCacheManager.get(ctx).getDisk(pathAndQuery) : null;
             if (bmp == null) {
                 try {
-                    URL url = new URL(getServerUrl(ctx) + pathAndQuery);
+                    URL url = new URL((pathAndQuery.startsWith("http://") || pathAndQuery.startsWith("https://")) ? pathAndQuery : (getServerUrl(ctx) + pathAndQuery));
                     HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                     conn.setConnectTimeout(6000);
                     conn.setReadTimeout(25000);
@@ -318,7 +319,7 @@ public class ApiClient {
                         is.close();
                         byte[] raw = bos.toByteArray();
                         int maxDim = (pathAndQuery.startsWith("/sticker_pack_thumb") || pathAndQuery.startsWith("/avatar")) ? 144 : (pathAndQuery.contains("thumb=1") ? 240 : 768);
-                        if (useCache) {
+                        if (cacheOk) {
                             DiskCacheManager.get(ctx).put(pathAndQuery, raw, maxDim);
                             bmp = DiskCacheManager.get(ctx).getMem(pathAndQuery);
                         }

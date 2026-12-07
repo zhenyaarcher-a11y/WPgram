@@ -71,6 +71,11 @@ public class MainActivity extends Activity {
     private android.app.LocalActivityManager localActMgr;
     private android.widget.FrameLayout tabletChatPane;
     private String activeSplitCid = "";
+    private View splitLeftPane, splitDivider;
+    private boolean isChatFullscreen = false;
+    private int splitLeftWidth = 0;
+    private android.animation.ValueAnimator fullscreenAnim;
+    public static String pendingSplitCid = "", pendingSplitTitle = "", pendingSplitType = "private";
 
     // Profile views
     private ImageView myProfAvatar;
@@ -91,11 +96,10 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         isTabletMode = ThemeManager.isSplitScreen(this);
+        localActMgr = new android.app.LocalActivityManager(this, true);
+        localActMgr.dispatchCreate(savedInstanceState);
         if (!ThemeManager.isTablet(this)) {
             setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
-        } else {
-            localActMgr = new android.app.LocalActivityManager(this, true);
-            localActMgr.dispatchCreate(savedInstanceState);
         }
         com.metrogram.app.net.TdLibEngine.isEnglish = Strings.isEn(this);
         lastThemeKey = ThemeManager.isLight(this) + ":" + ThemeManager.getAccentHex(this) + ":" + ThemeManager.getLang(this) + ":" + ThemeManager.getUiScale(this);
@@ -154,6 +158,23 @@ public class MainActivity extends Activity {
         if (ThemeManager.pendingResumeTurnstile && !ThemeManager.isLegacyAnimations(this)) {
             ThemeManager.pendingResumeTurnstile = false;
             playHomeTurnstile();
+        }
+        boolean nextSplit = ThemeManager.isSplitScreen(this);
+        if (nextSplit != isTabletMode) {
+            isTabletMode = nextSplit;
+            isChatFullscreen = false;
+            isChatFullscreen = false;
+            if (!isTabletMode && localActMgr != null && localActMgr.getCurrentActivity() != null) {
+                try { localActMgr.destroyActivity("active_chat", true); } catch (Exception ignored) {}
+            }
+            activeSplitCid = "";
+            buildUi();
+            applyThemeAndLabels();
+        }
+        if (isTabletMode && !pendingSplitCid.isEmpty()) {
+            String pCid = pendingSplitCid, pTitle = pendingSplitTitle, pType = pendingSplitType;
+            pendingSplitCid = "";
+            openChatInSplitPane(pCid, pTitle, pType);
         }
         if (localActMgr != null) {
             try { localActMgr.dispatchResume(); } catch (Exception ignored) {}
@@ -417,10 +438,13 @@ public class MainActivity extends Activity {
             int scrH = getResources().getDisplayMetrics().heightPixels;
             int minSide = Math.max(scrW, scrH);
             int leftW = Math.max(ThemeManager.dp(this, 310), Math.min(ThemeManager.dp(this, 410), Math.round(minSide * 0.34f)));
+            splitLeftPane = root;
+            splitLeftWidth = leftW;
             split.addView(root, new LinearLayout.LayoutParams(leftW, -1));
 
             View div = new View(this);
             div.setBackgroundColor(ThemeManager.borderColor(this));
+            splitDivider = div;
             split.addView(div, new LinearLayout.LayoutParams(Math.max(1, ThemeManager.dp(this, 1)), -1));
 
             tabletChatPane = new android.widget.FrameLayout(this);
@@ -431,6 +455,58 @@ public class MainActivity extends Activity {
         } else {
             setContentView(root);
         }
+    }
+
+    public boolean isChatFullscreen() {
+        return isChatFullscreen;
+    }
+
+    public void toggleChatFullscreen() {
+        if (!isTabletMode || splitLeftPane == null || splitDivider == null) return;
+        isChatFullscreen = !isChatFullscreen;
+        if (fullscreenAnim != null) { fullscreenAnim.cancel(); fullscreenAnim = null; }
+        final int targetW = splitLeftWidth > 0 ? splitLeftWidth : ThemeManager.dp(this, 340);
+        if (ThemeManager.isLegacyAnimations(this)) {
+            splitLeftPane.getLayoutParams().width = isChatFullscreen ? 0 : targetW;
+            splitLeftPane.setAlpha(isChatFullscreen ? 0f : 1f);
+            splitLeftPane.setVisibility(isChatFullscreen ? View.GONE : View.VISIBLE);
+            splitDivider.setVisibility(isChatFullscreen ? View.GONE : View.VISIBLE);
+            splitLeftPane.requestLayout();
+            return;
+        }
+        final int startW = Math.max(0, splitLeftPane.getLayoutParams().width);
+        final int endW = isChatFullscreen ? 0 : targetW;
+        if (!isChatFullscreen) {
+            splitLeftPane.getLayoutParams().width = 0;
+            splitLeftPane.setAlpha(0f);
+            splitLeftPane.setVisibility(View.VISIBLE);
+            splitDivider.setVisibility(View.VISIBLE);
+        }
+        fullscreenAnim = android.animation.ValueAnimator.ofInt(startW, endW);
+        fullscreenAnim.setDuration(240);
+        fullscreenAnim.setInterpolator(new android.view.animation.DecelerateInterpolator(1.8f));
+        fullscreenAnim.addUpdateListener(anim -> {
+            int w = (Integer) anim.getAnimatedValue();
+            android.view.ViewGroup.LayoutParams lp = splitLeftPane.getLayoutParams();
+            if (lp != null) {
+                lp.width = w;
+                splitLeftPane.setLayoutParams(lp);
+            }
+            float frac = targetW > 0 ? Math.max(0f, Math.min(1f, w / (float) targetW)) : 1f;
+            splitLeftPane.setAlpha(frac);
+        });
+        fullscreenAnim.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(android.animation.Animator animation) {
+                if (isChatFullscreen) {
+                    splitLeftPane.setVisibility(View.GONE);
+                    splitDivider.setVisibility(View.GONE);
+                } else {
+                    splitLeftPane.setAlpha(1f);
+                }
+                fullscreenAnim = null;
+            }
+        });
+        fullscreenAnim.start();
     }
 
     private void showTabletEmptyState() {
@@ -683,8 +759,40 @@ public class MainActivity extends Activity {
             : "Скрывает личные переписки и профиль, показывая демонстрационные чаты.");
         hint.setTextSize(13);
         hint.setTextColor(ThemeManager.subTextColor(this));
-        hint.setPadding(0, ThemeManager.dp(this, 8), 0, 0);
+        hint.setPadding(0, ThemeManager.dp(this, 6), 0, ThemeManager.dp(this, 14));
         wrap.addView(hint);
+
+        com.metrogram.app.ui.MetroToggleSwitch tabToggle = new com.metrogram.app.ui.MetroToggleSwitch(
+            this, en ? "Tablet mode on phone" : "Режим планшета");
+        tabToggle.setTextSize(17);
+        tabToggle.setChecked(ThemeManager.isForceTabletMode(this));
+        tabToggle.setOnCheckedChangeListener((b, checked) -> {
+            ThemeManager.setForceTabletMode(this, checked);
+            setRequestedOrientation(ThemeManager.isTablet(this)
+                ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            boolean nextSplit = ThemeManager.isSplitScreen(this);
+            if (nextSplit != isTabletMode) {
+                isTabletMode = nextSplit;
+                isChatFullscreen = false;
+                if (!isTabletMode && localActMgr != null && localActMgr.getCurrentActivity() != null) {
+                    try { localActMgr.destroyActivity("active_chat", true); } catch (Exception ignored) {}
+                }
+                activeSplitCid = "";
+                buildUi();
+                applyThemeAndLabels();
+            }
+        });
+        wrap.addView(tabToggle);
+
+        TextView tabHint = new TextView(this);
+        tabHint.setText(en
+            ? "Allows landscape rotation and two-pane tablet layout on phones."
+            : "Разрешает поворот экрана и двухпанельный интерфейс планшета в горизонтальном режиме на телефонах.");
+        tabHint.setTextSize(13);
+        tabHint.setTextColor(ThemeManager.subTextColor(this));
+        tabHint.setPadding(0, ThemeManager.dp(this, 6), 0, 0);
+        wrap.addView(tabHint);
 
         ThemeManager.alert(this)
             .setTitle(en ? "Secret Settings" : "Секретные настройки")
@@ -1123,7 +1231,9 @@ public class MainActivity extends Activity {
                 if (ca.handleEmbeddedBack()) return;
             }
         }
-        if (selectMode) {
+        if (isTabletMode && isChatFullscreen) {
+            toggleChatFullscreen();
+        } else if (selectMode) {
             exitSelectMode();
         } else if (currentPage > 0) {
             pivotView.setCurrentPage(0, true);

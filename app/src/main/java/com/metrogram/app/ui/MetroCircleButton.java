@@ -11,7 +11,7 @@ import com.metrogram.app.util.ThemeManager;
 
 public class MetroCircleButton extends View {
     public enum IconType {
-        SEARCH, SELECT, EDIT, BACK, ATTACH, EMOJI, SEND, ADD, MORE, DOWN, MENTIONS, CHAT, TO_START, CLOSE, CLEAR, DELETE, MUTE, UNMUTE, PLAY, PAUSE, PREV, NEXT, MENU, MIC, VIDEO_NOTE, CAMERA, FLIP_CAM, PIN, MARK_READ, COPY, FORWARD
+        SEARCH, SELECT, EDIT, BACK, ATTACH, EMOJI, SEND, ADD, MORE, DOWN, MENTIONS, CHAT, TO_START, CLOSE, CLEAR, DELETE, MUTE, UNMUTE, PLAY, PAUSE, PREV, NEXT, MENU, MIC, VIDEO_NOTE, CAMERA, FLIP_CAM, PIN, MARK_READ, COPY, FORWARD, EXPAND, COLLAPSE
     }
 
     private IconType icon;
@@ -401,6 +401,26 @@ public class MetroCircleButton extends View {
                 c.drawPath(p2, strokePaint);
                 c.drawLine(cx + d * 0.14f, cy - d * 0.50f, cx + d * 0.58f, cy - d * 0.12f, strokePaint);
                 c.drawLine(cx + d * 0.14f, cy + d * 0.26f, cx + d * 0.58f, cy - d * 0.12f, strokePaint);
+                break;
+            }
+            case EXPAND: {
+                float k = d * 0.55f;
+                c.drawLine(cx + k * 0.2f, cy - k * 0.2f, cx + k, cy - k, strokePaint);
+                c.drawLine(cx + k * 0.45f, cy - k, cx + k, cy - k, strokePaint);
+                c.drawLine(cx + k, cy - k * 0.45f, cx + k, cy - k, strokePaint);
+                c.drawLine(cx - k * 0.2f, cy + k * 0.2f, cx - k, cy + k, strokePaint);
+                c.drawLine(cx - k * 0.45f, cy + k, cx - k, cy + k, strokePaint);
+                c.drawLine(cx - k, cy + k * 0.45f, cx - k, cy + k, strokePaint);
+                break;
+            }
+            case COLLAPSE: {
+                float k = d * 0.55f;
+                c.drawLine(cx + k, cy - k, cx + k * 0.2f, cy - k * 0.2f, strokePaint);
+                c.drawLine(cx + k * 0.2f, cy - k * 0.72f, cx + k * 0.2f, cy - k * 0.2f, strokePaint);
+                c.drawLine(cx + k * 0.72f, cy - k * 0.2f, cx + k * 0.2f, cy - k * 0.2f, strokePaint);
+                c.drawLine(cx - k, cy + k, cx - k * 0.2f, cy + k * 0.2f, strokePaint);
+                c.drawLine(cx - k * 0.2f, cy + k * 0.72f, cx - k * 0.2f, cy + k * 0.2f, strokePaint);
+                c.drawLine(cx - k * 0.72f, cy + k * 0.2f, cx - k * 0.2f, cy + k * 0.2f, strokePaint);
                 break;
             }
         }

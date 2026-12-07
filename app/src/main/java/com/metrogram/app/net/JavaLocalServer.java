@@ -226,7 +226,7 @@ public class JavaLocalServer {
                 long cid = parseLong(params.get("id"));
                 long rep = parseLong(params.get("reply_to"));
                 try {
-                    td.sendText(cid, parseLong(params.get("thread_id")), params.get("text"), rep);
+                    td.sendText(cid, parseLong(params.get("thread_id")), params.get("text"), rep, params.get("entities"));
                     sendJson(out, 200, "{\"ok\":true}");
                 } catch (Exception ex) {
                     sendJson(out, 400, new JSONObject().put("error", ex.getMessage()).toString());
@@ -285,13 +285,16 @@ public class JavaLocalServer {
                 JSONObject res = td.clickInlineButton(parseLong(params.get("id")), parseLong(params.get("msg_id")), (int) parseLong(params.get("row")), (int) parseLong(params.get("col")));
                 sendJson(out, 200, res.toString());
             } else if ("/vote_poll".equals(path)) {
-                td.votePoll(parseLong(params.get("id")), parseLong(params.get("msg_id")), (int) parseLong(params.get("options")));
+                td.votePoll(parseLong(params.get("id")), parseLong(params.get("msg_id")), params.get("options"));
                 sendJson(out, 200, "{\"ok\":true}");
+            } else if ("/get_poll_voters".equals(path)) {
+                sendJson(out, 200, td.getPollVoters(parseLong(params.get("id")), parseLong(params.get("msg_id"))).toString());
             } else if ("/photo".equals(path) || "/sticker".equals(path) || "/sticker_pack_thumb".equals(path) || "/video".equals(path) || "/audio".equals(path) || "/file".equals(path)) {
                 String fidStr = params.containsKey("file_id") ? params.get("file_id") : params.get("id");
                 if (fidStr != null && fidStr.startsWith("td_")) {
                     int fid = Integer.parseInt(fidStr.substring(3));
-                    File f = td.downloadTdFile(fid);
+                    String expU = "/sticker_pack_thumb".equals(path) ? null : params.get("u");
+                    File f = td.downloadTdFile(fid, expU);
                     String mime = "/video".equals(path) ? "video/mp4" : ("/audio".equals(path) ? "audio/ogg" : "image/jpeg");
                     serveFile(out, f, mime);
                 } else {
@@ -323,7 +326,7 @@ public class JavaLocalServer {
                 td.pinMessage(parseLong(params.get("id")), parseLong(params.get("msg_id")));
                 sendJson(out, 200, "{\"ok\":true}");
             } else if ("/edit_message".equals(path)) {
-                td.editMessage(parseLong(params.get("id")), parseLong(params.get("msg_id")), params.get("text"));
+                td.editMessage(parseLong(params.get("id")), parseLong(params.get("msg_id")), params.get("text"), params.get("entities"));
                 sendJson(out, 200, "{\"ok\":true}");
             } else if ("/delete_message".equals(path)) {
                 td.deleteMessage(parseLong(params.get("id")), parseLong(params.get("msg_id")));

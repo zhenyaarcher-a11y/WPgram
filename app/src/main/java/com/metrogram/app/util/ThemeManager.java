@@ -154,8 +154,17 @@ public class ThemeManager {
         return LIGHT_TF;
     }
 
+    public static boolean isForceTabletMode(Context c) {
+        return c != null && prefs(c).getBoolean("force_tablet_mode", false);
+    }
+
+    public static void setForceTabletMode(Context c, boolean force) {
+        if (c != null) prefs(c).edit().putBoolean("force_tablet_mode", force).apply();
+    }
+
     public static boolean isTablet(Context c) {
         if (c == null) return false;
+        if (isForceTabletMode(c)) return true;
         return c.getResources().getConfiguration().smallestScreenWidthDp >= 600;
     }
 

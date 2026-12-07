@@ -27,25 +27,33 @@ import com.metrogram.app.util.ThemeManager;
 
 public class AuthActivity extends Activity {
     private static final String[][] COUNTRIES = {
-        {"+7", "Россия / Казахстан (+7)"},
-        {"+380", "Украина (+380)"},
-        {"+375", "Беларусь (+375)"},
-        {"+998", "Узбекистан (+998)"},
-        {"+996", "Кыргызстан (+996)"},
-        {"+992", "Таджикистан (+992)"},
-        {"+994", "Азербайджан (+994)"},
-        {"+374", "Армения (+374)"},
-        {"+995", "Грузия (+995)"},
-        {"+373", "Молдова (+373)"},
-        {"+1", "США / Канада (+1)"},
-        {"+44", "Великобритания (+44)"},
-        {"+49", "Германия (+49)"},
-        {"+33", "Франция (+33)"},
-        {"+90", "Турция (+90)"},
-        {"+971", "ОАЭ (+971)"},
-        {"+86", "Китай (+86)"},
-        {"custom", "Другая страна (ввести код)"}
+        {"+7", "Россия / Казахстан (+7)", "Russia / Kazakhstan (+7)"},
+        {"+380", "Украина (+380)", "Ukraine (+380)"},
+        {"+375", "Беларусь (+375)", "Belarus (+375)"},
+        {"+998", "Узбекистан (+998)", "Uzbekistan (+998)"},
+        {"+996", "Кыргызстан (+996)", "Kyrgyzstan (+996)"},
+        {"+992", "Таджикистан (+992)", "Tajikistan (+992)"},
+        {"+994", "Азербайджан (+994)", "Azerbaijan (+994)"},
+        {"+374", "Армения (+374)", "Armenia (+374)"},
+        {"+995", "Грузия (+995)", "Georgia (+995)"},
+        {"+373", "Молдова (+373)", "Moldova (+373)"},
+        {"+1", "США / Канада (+1)", "USA / Canada (+1)"},
+        {"+44", "Великобритания (+44)", "United Kingdom (+44)"},
+        {"+49", "Германия (+49)", "Germany (+49)"},
+        {"+33", "Франция (+33)", "France (+33)"},
+        {"+90", "Турция (+90)", "Turkey (+90)"},
+        {"+971", "ОАЭ (+971)", "UAE (+971)"},
+        {"+86", "Китай (+86)", "China (+86)"},
+        {"custom", "Другая страна (ввести код)", "Other country (enter code)"}
     };
+
+    private boolean isEn() {
+        return "en".equals(ThemeManager.getLang(this));
+    }
+
+    private String tr(String ru, String en) {
+        return isEn() ? en : ru;
+    }
 
     private LinearLayout panelQr, panelPhone, panelCode, panel2fa, panelBot;
     private ImageView qrImage;
@@ -143,7 +151,7 @@ public class AuthActivity extends Activity {
         ApiClient.getJson(this, "/qr_start", (c, j, e) -> {
             if (!qrActive) return;
             if (c == 200) {
-                if (qrStatus != null) qrStatus.setText("Ожидание сканирования...");
+                if (qrStatus != null) qrStatus.setText(tr("Ожидание сканирования...", "Waiting for scan..."));
                 ApiClient.loadImage(this, "/qr_image?_t=" + System.currentTimeMillis(), false, bmp -> {
                     if (bmp != null && qrImage != null) {
                         qrImage.setImageBitmap(bmp);
@@ -152,13 +160,13 @@ public class AuthActivity extends Activity {
                     }
                 });
             } else if (c >= 400 && j != null && !j.optString("error", "").isEmpty()) {
-                if (qrStatus != null) qrStatus.setText("Ошибка QR: " + j.optString("error"));
+                if (qrStatus != null) qrStatus.setText(tr("Ошибка QR: ", "QR error: ") + j.optString("error"));
             } else if (attempt < 8) {
-                if (qrStatus != null) qrStatus.setText("Запуск локального сервера...");
+                if (qrStatus != null) qrStatus.setText(tr("Запуск локального сервера...", "Starting local server..."));
                 handler.postDelayed(() -> startQrWithRetry(attempt + 1), 1000);
             } else if (qrStatus != null) {
                 String srvErr = LocalServerManager.getLastError();
-                qrStatus.setText(srvErr != null ? srvErr : ("Ошибка сети" + (e != null ? ": " + e : "")));
+                qrStatus.setText(srvErr != null ? srvErr : (tr("Ошибка сети", "Network error") + (e != null ? ": " + e : "")));
             }
         });
     }
@@ -233,22 +241,22 @@ public class AuthActivity extends Activity {
         p.addView(qrImage, qlp);
 
         qrStatus = new TextView(this);
-        qrStatus.setText("Ожидание сканирования...");
+        qrStatus.setText(tr("Ожидание сканирования...", "Waiting for scan..."));
         qrStatus.setTextColor(ThemeManager.getAccentColor(this));
         qrStatus.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, -2);
         slp.topMargin = ThemeManager.dp(this, 10);
         p.addView(qrStatus, slp);
 
-        p.addView(makeAccentBtn("войти по номеру телефона →", v -> {
+        p.addView(makeAccentBtn(tr("войти по номеру телефона →", "sign in with phone →"), v -> {
             ApiClient.setServerUrl(this, serverEdit.getText().toString());
             showPanel(panelPhone);
         }));
-        p.addView(makeOutlineBtn("использовать telegram бота (токен)", v -> {
+        p.addView(makeOutlineBtn(tr("использовать telegram бота (токен)", "use telegram bot (token)"), v -> {
             ApiClient.setServerUrl(this, serverEdit.getText().toString());
             showPanel(panelBot);
         }));
-        p.addView(makeOutlineBtn("сменить язык / language", v -> {
+        p.addView(makeOutlineBtn(tr("сменить язык / language", "change language / язык"), v -> {
             startActivity(new Intent(this, WelcomeLangActivity.class));
             finish();
         }));
@@ -262,7 +270,8 @@ public class AuthActivity extends Activity {
 
         Spinner sp = new Spinner(this);
         String[] labels = new String[COUNTRIES.length];
-        for (int i = 0; i < COUNTRIES.length; i++) labels[i] = COUNTRIES[i][1];
+        boolean en = isEn();
+        for (int i = 0; i < COUNTRIES.length; i++) labels[i] = en ? COUNTRIES[i][2] : COUNTRIES[i][1];
         ArrayAdapter<String> ad = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, labels);
         sp.setAdapter(ad);
         p.addView(sp);
@@ -296,13 +305,13 @@ public class AuthActivity extends Activity {
         phoneStatus.setTextColor(0xFFFF4444);
         p.addView(phoneStatus);
 
-        p.addView(makeAccentBtn("ОТПРАВИТЬ КОД →", v -> {
+        p.addView(makeAccentBtn(tr("ОТПРАВИТЬ КОД →", "SEND CODE →"), v -> {
             String pref = codePrefixInput.getText().toString().replaceAll("[^\\d+]", "");
             String num = phoneInput.getText().toString().replaceAll("[^\\d+]", "");
-            if (num.isEmpty()) { phoneStatus.setText("Введите номер!"); return; }
+            if (num.isEmpty()) { phoneStatus.setText(tr("Введите номер!", "Enter phone number!")); return; }
             String full = num.startsWith("+") ? num : ((pref.startsWith("+") ? pref : "+" + pref) + num);
             phoneStatus.setTextColor(ThemeManager.getAccentColor(this));
-            phoneStatus.setText("Отправка...");
+            phoneStatus.setText(tr("Отправка...", "Sending..."));
             ApiClient.getJson(this, "/send_phone?phone=" + ApiClient.enc(full), (c, j, e) -> {
                 if (c == 200) {
                     phoneStatus.setText("");
@@ -310,11 +319,11 @@ public class AuthActivity extends Activity {
                 } else {
                     phoneStatus.setTextColor(0xFFFF4444);
                     String srvErr = LocalServerManager.getLastError();
-                    phoneStatus.setText(j != null ? j.optString("error", "Ошибка") : (srvErr != null ? srvErr : ("Ошибка сети" + (e != null ? ": " + e : ""))));
+                    phoneStatus.setText(j != null ? j.optString("error", tr("Ошибка", "Error")) : (srvErr != null ? srvErr : (tr("Ошибка сети", "Network error") + (e != null ? ": " + e : ""))));
                 }
             });
         }));
-        p.addView(makeOutlineBtn("← вход по qr-коду", v -> showPanel(panelQr)));
+        p.addView(makeOutlineBtn(tr("← вход по qr-коду", "← qr code login"), v -> showPanel(panelQr)));
         return p;
     }
 
@@ -330,7 +339,7 @@ public class AuthActivity extends Activity {
         codeStatus = new TextView(this);
         p.addView(codeStatus);
 
-        p.addView(makeAccentBtn("ВОЙТИ В АККАУНТ →", v -> {
+        p.addView(makeAccentBtn(tr("ВОЙТИ В АККАУНТ →", "SIGN IN →"), v -> {
             String codeVal = codeInput.getText().toString().trim();
             if (codeVal.isEmpty()) return;
             ApiClient.getJson(this, "/send_code?code=" + ApiClient.enc(codeVal), (c, j, e) -> {
@@ -342,12 +351,12 @@ public class AuthActivity extends Activity {
                     }
                 } else {
                     codeStatus.setTextColor(0xFFFF4444);
-                    codeStatus.setText(j != null ? j.optString("error", "Неверный код") : "Ошибка");
+                    codeStatus.setText(j != null ? j.optString("error", tr("Неверный код", "Invalid code")) : tr("Ошибка", "Error"));
                 }
             });
         }));
-        p.addView(makeOutlineBtn("отправить код повторно", v -> ApiClient.getJson(this, "/resend_code", null)));
-        p.addView(makeOutlineBtn("← другой номер", v -> showPanel(panelPhone)));
+        p.addView(makeOutlineBtn(tr("отправить код повторно", "resend code"), v -> ApiClient.getJson(this, "/resend_code", null)));
+        p.addView(makeOutlineBtn(tr("← другой номер", "← another number"), v -> showPanel(panelPhone)));
         return p;
     }
 
@@ -359,7 +368,7 @@ public class AuthActivity extends Activity {
         pwd2faInput = makeInput("••••••••", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         p.addView(pwd2faInput);
 
-        MetroToggleSwitch show = new MetroToggleSwitch(this, "Показать пароль");
+        MetroToggleSwitch show = new MetroToggleSwitch(this, tr("Показать пароль", "Show password"));
         show.setOnCheckedChangeListener((btn, checked) -> {
             pwd2faInput.setInputType(checked
                 ? (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)
@@ -370,14 +379,14 @@ public class AuthActivity extends Activity {
         pwdStatus = new TextView(this);
         p.addView(pwdStatus);
 
-        p.addView(makeAccentBtn("ПОДТВЕРДИТЬ ПАРОЛЬ →", v -> {
+        p.addView(makeAccentBtn(tr("ПОДТВЕРДИТЬ ПАРОЛЬ →", "CONFIRM PASSWORD →"), v -> {
             String pwd = pwd2faInput.getText().toString();
             if (pwd.isEmpty()) return;
             ApiClient.getJson(this, "/send_password?password=" + ApiClient.enc(pwd), (c, j, e) -> {
                 if (c == 200) goMain("account");
                 else {
                     pwdStatus.setTextColor(0xFFFF4444);
-                    pwdStatus.setText(j != null ? j.optString("error", "Неверный пароль") : "Ошибка");
+                    pwdStatus.setText(j != null ? j.optString("error", tr("Неверный пароль", "Wrong password")) : tr("Ошибка", "Error"));
                 }
             });
         }));
@@ -395,18 +404,18 @@ public class AuthActivity extends Activity {
         botStatus = new TextView(this);
         p.addView(botStatus);
 
-        p.addView(makeAccentBtn("ПОДКЛЮЧИТЬ БОТА →", v -> {
+        p.addView(makeAccentBtn(tr("ПОДКЛЮЧИТЬ БОТА →", "CONNECT BOT →"), v -> {
             String tok = botTokenInput.getText().toString().trim();
             if (tok.isEmpty()) return;
             ApiClient.getJson(this, "/set_bot_token?token=" + ApiClient.enc(tok), (c, j, e) -> {
                 if (c == 200) goMain("bot");
                 else {
                     botStatus.setTextColor(0xFFFF4444);
-                    botStatus.setText("Неверный токен");
+                    botStatus.setText(tr("Неверный токен", "Invalid token"));
                 }
             });
         }));
-        p.addView(makeOutlineBtn("личный аккаунт (QR / номер)", v -> showPanel(panelQr)));
+        p.addView(makeOutlineBtn(tr("личный аккаунт (QR / номер)", "personal account (QR / phone)"), v -> showPanel(panelQr)));
         return p;
     }
 
