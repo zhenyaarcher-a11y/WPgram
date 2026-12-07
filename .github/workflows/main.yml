@@ -1,0 +1,54 @@
+name: Build TDLib Android (minSdk 21)
+
+on:
+  workflow_dispatch:
+    inputs:
+      td_ref:
+        description: 'tdlib/td branch or tag'
+        required: true
+        default: 'master'
+
+jobs:
+  build-tdlib:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake gperf ninja-build openjdk-17-jdk php-cli unzip wget git ccache perl
+
+      - name: Clone tdlib/td
+        run: |
+          git clone --depth 1 --branch "${{ github.event.inputs.td_ref }}" https://github.com/tdlib/td.git td_src
+
+      - name: Install NDK 23.2.8568313 & link SDK
+        shell: bash
+        run: |
+          set +o pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;23.2.8568313" "cmake;3.22.1" "platforms;android-34" "build-tools;34.0.0"
+          ln -sfn "$ANDROID_HOME" td_src/example/android/SDK
+          cd td_src/example/android
+          ./check-environment.sh
+
+      - name: Build OpenSSL and TDLib JNI (armeabi-v7a & arm64-v8a, API 21)
+        run: |
+          cd td_src/example/android
+          sed -i 's/android-16/android-21/g' build-openssl.sh build-tdlib.sh 2>/dev/null || true
+          sed -i 's/x86 x86_64//g' build-openssl.sh build-tdlib.sh 2>/dev/null || true
+          ./build-openssl.sh
+          ./build-tdlib.sh
+
+      - name: Package TDLib jniLibs + Java sources
+        run: |
+          mkdir -p out/jniLibs out/java
+          cp -r td_src/example/android/tdlib/libs/* out/jniLibs/
+          cp -r td_src/example/android/tdlib/java/* out/java/
+          cd out
+          zip -r ../tdlib-minsdk21.zip jniLibs java
+
+      - name: Upload TDLib minSdk 21 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tdlib-minsdk21
+          path: tdlib-minsdk21.zip
