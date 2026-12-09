@@ -64,6 +64,7 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
     private final Set<Long> animatedIds = new HashSet<>();
     private final Set<Long> animatingUpdateIds = new HashSet<>();
     private final Set<Long> turnstileEnterIds = new HashSet<>();
+    private final Set<Long> animatePollMsgIds = new HashSet<>();
     private final java.util.Map<Long, Integer> turnstileOldHeights = new java.util.HashMap<>();
     private boolean initialLoadDone = false;
     private MessageAdapter adapter;
@@ -283,6 +284,7 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
         if (chatTitle == null) chatTitle = (Strings.isEn(this) ? "CHAT" : "ЧАТ");
         lastKeyboardHeight = getSharedPreferences("metrogram_prefs", MODE_PRIVATE).getInt("kb_height", ThemeManager.dp(this, 260));
         buildUi();
+        handleIncomingSharePayload(getIntent());
         loadTelegramEmojiMap();
         attachKeyboardHeightWatcher();
         fetchMessages(true);
@@ -1055,6 +1057,13 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
         filePickBtn.setPadding(ThemeManager.dp(this, 8), ThemeManager.dp(this, 2), ThemeManager.dp(this, 8), ThemeManager.dp(this, 2));
         filePickBtn.setOnClickListener(v -> { hideAttachMenu(); pickMediaType("*/*"); });
         galTop.addView(filePickBtn);
+        TextView pollPickBtn = new TextView(this);
+        pollPickBtn.setText(Strings.isEn(this) ? "Poll" : "Опрос");
+        pollPickBtn.setTextSize(12);
+        pollPickBtn.setTextColor(ThemeManager.textColor(this));
+        pollPickBtn.setPadding(ThemeManager.dp(this, 8), ThemeManager.dp(this, 2), ThemeManager.dp(this, 4), ThemeManager.dp(this, 2));
+        pollPickBtn.setOnClickListener(v -> { hideAttachMenu(); showCreatePollDialog(); });
+        galTop.addView(pollPickBtn);
         attachMenu.addView(galTop);
 
         android.widget.FrameLayout galFrame = new android.widget.FrameLayout(this);
@@ -1484,7 +1493,18 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
         RelativeLayout.LayoutParams lvlp = new RelativeLayout.LayoutParams(-1, -1);
         lvlp.addRule(RelativeLayout.BELOW, topBannerSlot.getId());
         lvlp.addRule(RelativeLayout.ABOVE, bottomDock.getId());
+        listView.setClipChildren(true);
+        listView.setClipToPadding(true);
         root.addView(listView, lvlp);
+        if (android.os.Build.VERSION.SDK_INT >= 21) {
+            float topElev = ThemeManager.dp(this, 6);
+            topBar.setElevation(topElev);
+            forumTopicsBar.setElevation(topElev);
+            topBannerSlot.setElevation(topElev);
+        }
+        topBannerSlot.bringToFront();
+        forumTopicsBar.bringToFront();
+        topBar.bringToFront();
 
         // 6. Плавающие кнопки ↓ и @ (выезжают из-под серой панели)
         int fSz = ThemeManager.dp(this, 38);
@@ -1745,8 +1765,8 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
             attachMenu.setVisibility(View.VISIBLE);
             attachMenu.setTranslationY(switchingFromEmoji ? 0f : ThemeManager.dp(this, 60));
             attachMenu.setAlpha(0f);
-            attachMenu.animate().translationY(0f).alpha(1f).setDuration(switchingFromEmoji ? 150 : 190)
-                .setInterpolator(new DecelerateInterpolator()).start();
+            attachMenu.animate().translationY(0f).alpha(1f).setDuration(switchingFromEmoji ? 220 : 290)
+                .setInterpolator(com.metrogram.app.ui.MetroTurnstile.EASE_OUT_QUINT).withLayer().start();
         });
     }
 
@@ -1831,8 +1851,8 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
     private void hideAttachMenu() {
         if (attachMenu != null && attachMenu.getVisibility() == View.VISIBLE) {
             attachMenu.animate().cancel();
-            attachMenu.animate().translationY(ThemeManager.dp(this, 70)).alpha(0f).setDuration(150)
-                .setInterpolator(new DecelerateInterpolator())
+            attachMenu.animate().translationY(ThemeManager.dp(this, 70)).alpha(0f).setDuration(180)
+                .setInterpolator(com.metrogram.app.ui.MetroTurnstile.EASE_OUT_QUINT).withLayer()
                 .withEndAction(() -> {
                     attachMenu.setVisibility(View.GONE);
                     attachMenu.setTranslationY(0f);
@@ -1844,8 +1864,8 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
     private void hideEmojiPanel() {
         if (emojiPanel != null && emojiPanel.getVisibility() == View.VISIBLE) {
             emojiPanel.animate().cancel();
-            emojiPanel.animate().translationY(ThemeManager.dp(this, 70)).alpha(0f).setDuration(150)
-                .setInterpolator(new DecelerateInterpolator())
+            emojiPanel.animate().translationY(ThemeManager.dp(this, 70)).alpha(0f).setDuration(180)
+                .setInterpolator(com.metrogram.app.ui.MetroTurnstile.EASE_OUT_QUINT).withLayer()
                 .withEndAction(() -> {
                     emojiPanel.setVisibility(View.GONE);
                     emojiPanel.setTranslationY(0f);
@@ -1872,8 +1892,8 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
             emojiPanel.setVisibility(View.VISIBLE);
             emojiPanel.setTranslationY(switchingFromAttach ? 0f : ThemeManager.dp(this, 80));
             emojiPanel.setAlpha(0f);
-            emojiPanel.animate().translationY(0f).alpha(1f).setDuration(switchingFromAttach ? 150 : 190)
-                .setInterpolator(new DecelerateInterpolator()).start();
+            emojiPanel.animate().translationY(0f).alpha(1f).setDuration(switchingFromAttach ? 220 : 290)
+                .setInterpolator(com.metrogram.app.ui.MetroTurnstile.EASE_OUT_QUINT).withLayer().start();
         });
     }
 
@@ -2597,8 +2617,42 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
         handler.postDelayed(inlineBotTask, 280);
     }
 
+    private static boolean isValidMentionBoundary(String before, int atIdx) {
+        if (atIdx < 0) return false;
+        if (atIdx == 0) return true;
+        char prev = before.charAt(atIdx - 1);
+        return !Character.isLetterOrDigit(prev) && prev != '@' && prev != '_';
+    }
+
+    private static boolean isAlreadyMentioned(String otherLower, String tagLower) {
+        if (otherLower == null || tagLower == null || tagLower.length() <= 1) return false;
+        int idx = 0;
+        while ((idx = otherLower.indexOf(tagLower, idx)) >= 0) {
+            boolean leftOk = idx == 0 || (!Character.isLetterOrDigit(otherLower.charAt(idx - 1)) && otherLower.charAt(idx - 1) != '_');
+            int end = idx + tagLower.length();
+            boolean rightOk = end >= otherLower.length() || (!Character.isLetterOrDigit(otherLower.charAt(end)) && otherLower.charAt(end) != '_');
+            if (leftOk && rightOk) return true;
+            idx = end;
+        }
+        return false;
+    }
+
     private void onInputChangedForMention(String fullText) {
-        if (!isSearchMode && fullText != null && fullText.startsWith("@")) {
+        if (isSearchMode || fullText == null) {
+            lastInlineBotKey = "";
+            if (inlineBotTask != null) handler.removeCallbacks(inlineBotTask);
+            mentionPopup.setVisibility(View.GONE);
+            return;
+        }
+        int cursor = msgInput.getSelectionEnd();
+        if (cursor < 0 || cursor > fullText.length()) cursor = fullText.length();
+        String before = fullText.substring(0, cursor);
+        int atIdx = before.lastIndexOf('@');
+        String query = atIdx >= 0 ? before.substring(atIdx + 1) : "";
+        boolean activeMentionAtCursor = isValidMentionBoundary(before, atIdx)
+                && !query.contains(" ") && !query.contains("\n");
+
+        if (!(activeMentionAtCursor && atIdx > 0) && fullText.startsWith("@")) {
             int sp = fullText.indexOf(' ');
             if (sp > 1) {
                 String botName = fullText.substring(1, sp).trim();
@@ -2610,52 +2664,29 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
         }
         lastInlineBotKey = "";
         if (inlineBotTask != null) handler.removeCallbacks(inlineBotTask);
-        if (isSearchMode) {
-            mentionPopup.setVisibility(View.GONE);
-            return;
-        }
         if (!recentBotsLoaded) preloadRecentInlineBots();
-        if (!"group".equals(chatType) && !"supergroup".equals(chatType)) {
-            int cursor = msgInput.getSelectionEnd();
-            if (cursor < 0 || cursor > fullText.length()) cursor = fullText.length();
-            String before = fullText.substring(0, cursor);
-            int atIdx = before.lastIndexOf('@');
-            if (atIdx < 0 || (atIdx > 0 && !Character.isWhitespace(before.charAt(atIdx - 1)))) {
-                mentionPopup.setVisibility(View.GONE);
-                return;
-            }
-            String q = before.substring(atIdx + 1);
-            if (q.contains(" ") || q.contains("\n")) {
-                mentionPopup.setVisibility(View.GONE);
-                return;
-            }
-            renderMentionMatches(q.toLowerCase(), atIdx, cursor);
-            return;
-        }
-        int cursor = msgInput.getSelectionEnd();
-        if (cursor < 0 || cursor > fullText.length()) cursor = fullText.length();
-        String before = fullText.substring(0, cursor);
-        int atIdx = before.lastIndexOf('@');
-        if (atIdx < 0 || (atIdx > 0 && !Character.isWhitespace(before.charAt(atIdx - 1)))) {
+        if (!activeMentionAtCursor) {
             mentionPopup.setVisibility(View.GONE);
             return;
         }
-        String query = before.substring(atIdx + 1);
-        if (query.contains(" ") || query.contains("\n")) {
-            mentionPopup.setVisibility(View.GONE);
-            return;
-        }
-        if (!membersLoaded) {
-            preloadMembers();
+        if ("group".equals(chatType) || "supergroup".equals(chatType)) {
+            if (!membersLoaded) {
+                preloadMembers();
+            }
         }
         renderMentionMatches(query.toLowerCase(), atIdx, cursor);
     }
 
     private void renderMentionMatches(String q, final int atIdx, final int cursor) {
         mentionList.removeAllViews();
+        String curText = msgInput.getText() != null ? msgInput.getText().toString() : "";
+        int safeCursor = Math.min(cursor, curText.length());
+        int safeAt = Math.min(atIdx, safeCursor);
+        String otherLower = (curText.substring(0, safeAt) + " " + curText.substring(safeCursor)).toLowerCase();
         int count = 0;
         for (final String[] b : recentInlineBots) {
             String bcid = b[0], btitle = b[1], buname = b[2];
+            if (!buname.isEmpty() && isAlreadyMentioned(otherLower, "@" + buname.toLowerCase())) continue;
             if (!q.isEmpty() && !btitle.toLowerCase().contains(q) && !buname.toLowerCase().contains(q)) continue;
             if (count > 0) {
                 View div = new View(this);
@@ -2681,11 +2712,14 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
             row.addView(tv);
             row.setOnClickListener(v -> {
                 String cur = msgInput.getText().toString();
+                int safeEnd = Math.min(cursor, cur.length());
+                int safeStart = Math.min(atIdx, safeEnd);
                 String ins = "@" + buname + " ";
-                String updated = cur.substring(0, atIdx) + ins + cur.substring(cursor);
+                String updated = cur.substring(0, safeStart) + ins + cur.substring(safeEnd);
                 lastInlineBotKey = "";
                 msgInput.setText(updated);
-                msgInput.setSelection(atIdx + ins.length());
+                msgInput.setSelection(safeStart + ins.length());
+                mentionPopup.setVisibility(View.GONE);
             });
             mentionList.addView(row);
             count++;
@@ -2693,6 +2727,8 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
         }
         for (final String[] m : chatMembers) {
             String uid = m[0], name = m[1], uname = m[2];
+            String tag = !uname.isEmpty() ? ("@" + uname.toLowerCase()) : ("@" + name.toLowerCase());
+            if (isAlreadyMentioned(otherLower, tag)) continue;
             if (!q.isEmpty() && !name.toLowerCase().contains(q) && !uname.toLowerCase().contains(q)) continue;
             if (count > 0) {
                 View div = new View(this);
@@ -2901,8 +2937,9 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
                                 String upBtns = updated.inlineButtons != null ? updated.inlineButtons.toString() : "";
                                 String exRich = ex.richBlocks != null ? ex.richBlocks.toString() : "";
                                 String upRich = updated.richBlocks != null ? updated.richBlocks.toString() : "";
-                                boolean contentChanged = mediaChanged || !exBtns.equals(upBtns) || !exRich.equals(upRich) || !ex.text.equals(updated.text) || !ex.html.equals(updated.html) || (updated.pollJson != null && !updated.pollJson.toString().equals(ex.pollJson != null ? ex.pollJson.toString() : ""));
-                                boolean structChanged = contentChanged || ex.edited != updated.edited || !ex.reactions.equals(updated.reactions) || ex.read != updated.read || ex.pending != updated.pending || ex.failed != updated.failed || ex.uploading != updated.uploading;
+                                boolean pollChanged = (updated.pollJson != null && !updated.pollJson.toString().equals(ex.pollJson != null ? ex.pollJson.toString() : ""));
+                                boolean contentChanged = mediaChanged || !exBtns.equals(upBtns) || !exRich.equals(upRich) || !ex.text.equals(updated.text) || !ex.html.equals(updated.html);
+                                boolean structChanged = contentChanged || pollChanged || ex.edited != updated.edited || !ex.reactions.equals(updated.reactions) || ex.read != updated.read || ex.pending != updated.pending || ex.failed != updated.failed || ex.uploading != updated.uploading;
                                 if (structChanged) {
                                     View visRow = (contentChanged && initialLoadDone && !ThemeManager.isLegacyAnimations(ChatActivity.this) && !animatingUpdateIds.contains(ex.id))
                                         ? findVisibleRowForMsg(ex.id) : null;
@@ -5411,8 +5448,8 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
                                     if (sib != null) {
                                         sib.animate().cancel();
                                         sib.setTranslationY(-deltaH);
-                                        sib.animate().translationY(0f).setDuration(220)
-                                            .setInterpolator(new DecelerateInterpolator(1.6f)).start();
+                                        sib.animate().translationY(0f).setDuration(340)
+                                            .setInterpolator(com.metrogram.app.ui.MetroTurnstile.EASE_OUT_QUINT).withLayer().start();
                                     }
                                 }
                             }
@@ -5430,8 +5467,13 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
                             android.animation.ObjectAnimator.ofFloat(row, "alpha", 0f, 1f),
                             android.animation.ObjectAnimator.ofFloat(row, "translationX", fromRight ? -shiftX : shiftX, 0f)
                         );
-                        as.setDuration(260);
-                        as.setInterpolator(new DecelerateInterpolator(1.8f));
+                        row.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+                        as.setDuration(400);
+                        as.setInterpolator(com.metrogram.app.ui.MetroTurnstile.EASE_OUT_QUINT);
+                        as.addListener(new android.animation.AnimatorListenerAdapter() {
+                            @Override public void onAnimationEnd(android.animation.Animator animation) { row.setLayerType(View.LAYER_TYPE_NONE, null); }
+                            @Override public void onAnimationCancel(android.animation.Animator animation) { row.setLayerType(View.LAYER_TYPE_NONE, null); }
+                        });
                         as.start();
                         return true;
                     }
@@ -5439,8 +5481,8 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
             } else if (initialLoadDone && m.id > 0 && animatedIds.add(m.id)) {
                 row.setTranslationY(ThemeManager.dp(ChatActivity.this, 22));
                 row.setAlpha(0f);
-                row.animate().translationY(0f).alpha(1f).setDuration(200)
-                    .setInterpolator(new DecelerateInterpolator()).start();
+                row.animate().translationY(0f).alpha(1f).setDuration(320)
+                    .setInterpolator(com.metrogram.app.ui.MetroTurnstile.EASE_OUT_QUINT).withLayer().start();
             }
             if (showDateSep) {
                 LinearLayout outer = new LinearLayout(ChatActivity.this);
@@ -5792,7 +5834,7 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
     }
 
     private void renderHtmlWithCodeBlocks(LinearLayout bubble, String html, boolean isOut, TextView[] msgBodyTvHolder) {
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?is)<pre(?:\\\\s+data-lang=[\\\"']([^\\\"']*)[\\\"'])?>(.*?)</pre>").matcher(html);
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?is)<pre(?:\\s+data-lang=[\"\']([^\"\']*)[\"\'])?>(.*?)</pre>").matcher(html);
         int last = 0;
         while (m.find()) {
             String before = html.substring(last, m.start());
@@ -5892,7 +5934,7 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
         android.text.SpannableStringBuilder ssb = new android.text.SpannableStringBuilder(code);
         try {
             // Strings "..." and '...'
-            java.util.regex.Matcher sm = java.util.regex.Pattern.compile("\"([^\\\"\\\\]|\\\\.)*\"|'([^'\\\\]|\\\\.)*'").matcher(code);
+            java.util.regex.Matcher sm = java.util.regex.Pattern.compile("\"([^\"\\\\]|\\\\.)*\"|\'([^\'\\\\]|\\\\.)*\'").matcher(code);
             while (sm.find()) {
                 ssb.setSpan(new android.text.style.ForegroundColorSpan(0xFFF0A775), sm.start(), sm.end(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
@@ -6034,6 +6076,20 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
         };
         android.text.Spanned sp = Html.fromHtml(fixed, ig, th);
         android.text.SpannableStringBuilder ssb = new android.text.SpannableStringBuilder(sp);
+        android.text.style.TypefaceSpan[] tfSpans = ssb.getSpans(0, ssb.length(), android.text.style.TypefaceSpan.class);
+        if (tfSpans != null) {
+            for (android.text.style.TypefaceSpan tfs : tfSpans) {
+                if ("monospace".equals(tfs.getFamily())) {
+                    int a = ssb.getSpanStart(tfs), b = ssb.getSpanEnd(tfs), fl = ssb.getSpanFlags(tfs);
+                    ssb.removeSpan(tfs);
+                    ssb.setSpan(new android.text.style.MetricAffectingSpan() {
+                        @Override public void updateDrawState(android.text.TextPaint tp) { tp.setTypeface(Typeface.MONOSPACE); }
+                        @Override public void updateMeasureState(android.text.TextPaint tp) { tp.setTypeface(Typeface.MONOSPACE); }
+                    }, a, b, fl);
+                    ssb.setSpan(new android.text.style.BackgroundColorSpan(0x28000000), a, b, fl);
+                }
+            }
+        }
         android.text.style.URLSpan[] spans = ssb.getSpans(0, ssb.length(), android.text.style.URLSpan.class);
         if (spans != null) {
             for (final android.text.style.URLSpan us : spans) {
@@ -6058,6 +6114,16 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
     }
 
     private static class InputUnderlineSpan extends android.text.style.UnderlineSpan {}
+
+    private static class InputMonospaceSpan extends android.text.style.MetricAffectingSpan {
+        @Override public void updateDrawState(android.text.TextPaint tp) {
+            tp.setTypeface(Typeface.MONOSPACE);
+            tp.bgColor = 0x28000000;
+        }
+        @Override public void updateMeasureState(android.text.TextPaint tp) {
+            tp.setTypeface(Typeface.MONOSPACE);
+        }
+    }
 
     private static class InputSpoilerSpan extends android.text.style.BackgroundColorSpan {
         InputSpoilerSpan() { super(0x55888888); }
@@ -6107,7 +6173,7 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
                 else if (which == 1) ed.setSpan(new android.text.style.StyleSpan(Typeface.ITALIC), s0, s1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 else if (which == 2) ed.setSpan(new InputUnderlineSpan(), s0, s1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 else if (which == 3) ed.setSpan(new android.text.style.StrikethroughSpan(), s0, s1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                else if (which == 4) ed.setSpan(new android.text.style.TypefaceSpan("monospace"), s0, s1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                else if (which == 4) ed.setSpan(new InputMonospaceSpan(), s0, s1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 else if (which == 5) ed.setSpan(new InputSpoilerSpan(), s0, s1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 else if (which == 6) ed.setSpan(new InputQuoteSpan(ThemeManager.getAccentColor(this)), s0, s1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 else if (which == 7) {
@@ -6134,6 +6200,7 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
                                 || sp instanceof android.text.style.UnderlineSpan
                                 || sp instanceof android.text.style.StrikethroughSpan
                                 || sp instanceof android.text.style.TypefaceSpan
+                                || sp instanceof InputMonospaceSpan
                                 || sp instanceof InputSpoilerSpan
                                 || sp instanceof InputQuoteSpan
                                 || sp instanceof android.text.style.URLSpan) {
@@ -6166,7 +6233,7 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
                         else if (st == Typeface.ITALIC) type = "italic";
                     } else if (sp instanceof InputUnderlineSpan) type = "underline";
                     else if (sp instanceof android.text.style.StrikethroughSpan) type = "strikethrough";
-                    else if (sp instanceof android.text.style.TypefaceSpan && "monospace".equals(((android.text.style.TypefaceSpan) sp).getFamily())) type = "code";
+                    else if (sp instanceof InputMonospaceSpan || (sp instanceof android.text.style.TypefaceSpan && "monospace".equals(((android.text.style.TypefaceSpan) sp).getFamily()))) type = "code";
                     else if (sp instanceof InputSpoilerSpan) type = "spoiler";
                     else if (sp instanceof InputQuoteSpan) type = "blockquote";
                     else if (sp instanceof android.text.style.URLSpan) {
@@ -6177,6 +6244,9 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
                     int a = Math.max(0, ed.getSpanStart(sp) - leadTrim);
                     int b = Math.min(maxLen, ed.getSpanEnd(sp) - leadTrim);
                     if (b > a) {
+                        if ("code".equals(type) && trimmedText.substring(a, b).contains("\n")) {
+                            type = "pre";
+                        }
                         JSONObject o = new JSONObject();
                         o.put("offset", a);
                         o.put("length", b - a);
@@ -6255,6 +6325,79 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
         }).start();
     }
 
+    private View makePollAvatarRow(JSONArray voterIds, int szDp) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        if (voterIds == null) return row;
+        int sz = ThemeManager.dp(this, szDp);
+        int lim = Math.min(3, voterIds.length());
+        for (int i = 0; i < lim; i++) {
+            final String uid = voterIds.optString(i, "");
+            if (uid.isEmpty()) continue;
+            final ImageView av = new ImageView(this);
+            av.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            android.graphics.drawable.GradientDrawable gd = new android.graphics.drawable.GradientDrawable();
+            gd.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            gd.setColor(ThemeManager.getAccentColor(this));
+            av.setBackground(gd);
+            if (android.os.Build.VERSION.SDK_INT >= 21) {
+                av.setClipToOutline(true);
+                av.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                    @Override public void getOutline(View view, android.graphics.Outline outline) {
+                        outline.setOval(0, 0, view.getWidth(), view.getHeight());
+                    }
+                });
+            }
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(sz, sz);
+            if (i > 0) lp.leftMargin = -ThemeManager.dp(this, 5);
+            av.setTag(uid);
+            ApiClient.loadImage(this, "/avatar?id=" + ApiClient.enc(uid), true, bmp -> {
+                if (bmp != null && uid.equals(av.getTag())) av.setImageBitmap(bmp);
+            });
+            row.addView(av, lp);
+        }
+        return row;
+    }
+
+    private View makeMetroPollCheckBox(final boolean[] checkedRef, final boolean out) {
+        final int acc = ThemeManager.getAccentColor(this);
+        final int strokeCol = out ? 0xDDFFFFFF : ThemeManager.subTextColor(this);
+        final int fillCol = out ? 0xFFFFFFFF : acc;
+        final int tickCol = out ? acc : 0xFFFFFFFF;
+        return new View(this) {
+            final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            final android.graphics.Path tick = new android.graphics.Path();
+            @Override protected void onDraw(android.graphics.Canvas c) {
+                int w = getWidth(), h = getHeight();
+                if (w <= 0 || h <= 0) return;
+                float pad = ThemeManager.dp(ChatActivity.this, 1.5f);
+                float rad = ThemeManager.dp(ChatActivity.this, 2f);
+                android.graphics.RectF r = new android.graphics.RectF(pad, pad, w - pad, h - pad);
+                if (checkedRef[0]) {
+                    p.setStyle(android.graphics.Paint.Style.FILL);
+                    p.setColor(fillCol);
+                    c.drawRoundRect(r, rad, rad, p);
+                    p.setStyle(android.graphics.Paint.Style.STROKE);
+                    p.setStrokeWidth(ThemeManager.dp(ChatActivity.this, 2.2f));
+                    p.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+                    p.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+                    p.setColor(tickCol);
+                    tick.reset();
+                    tick.moveTo(w * 0.24f, h * 0.52f);
+                    tick.lineTo(w * 0.43f, h * 0.71f);
+                    tick.lineTo(w * 0.77f, h * 0.31f);
+                    c.drawPath(tick, p);
+                } else {
+                    p.setStyle(android.graphics.Paint.Style.STROKE);
+                    p.setStrokeWidth(ThemeManager.dp(ChatActivity.this, 1.8f));
+                    p.setColor(strokeCol);
+                    c.drawRoundRect(r, rad, rad, p);
+                }
+            }
+        };
+    }
+
     private View buildPollView(final long msgId, final JSONObject poll, final boolean out) {
         final boolean en = Strings.isEn(this);
         final int totalVoters = poll.optInt("total_voters", 0);
@@ -6262,12 +6405,49 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
         final boolean isClosed = poll.optBoolean("is_closed", false);
         final boolean canSeeResults = poll.optBoolean("can_see_results", true);
         final boolean canGetVoters = poll.optBoolean("can_get_voters", false);
+        final boolean canAddOption = poll.optBoolean("can_add_option", false);
         final boolean allowsMult = poll.optBoolean("allows_multiple", false);
         final boolean allowsRevote = poll.optBoolean("allows_revoting", true);
         final boolean isQuiz = poll.optBoolean("is_quiz", false);
+        final int correctOptId = poll.optInt("correct_option_id", -1);
+        final String quizExpl = poll.optString("explanation", "");
+        final String pollDesc = poll.optString("description", "");
+        final String pollMediaUrl = poll.optString("media_url", "");
+        final boolean animBars = animatePollMsgIds.remove(msgId);
+        final float[] barAnimFrac = new float[]{ animBars ? 0f : 1f };
 
         LinearLayout pBox = new LinearLayout(this);
         pBox.setOrientation(LinearLayout.VERTICAL);
+        pBox.setMinimumWidth(ThemeManager.dp(this, 220));
+
+        if (!pollMediaUrl.isEmpty()) {
+            final ImageView pmIv = new ImageView(this);
+            pmIv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            pmIv.setBackgroundColor(0x22000000);
+            pmIv.setTag(pollMediaUrl);
+            ApiClient.loadImage(this, pollMediaUrl, true, bmp -> {
+                if (bmp != null && pollMediaUrl.equals(pmIv.getTag())) pmIv.setImageBitmap(bmp);
+            });
+            pmIv.setOnClickListener(v -> {
+                Intent mv = new Intent(this, MediaViewerActivity.class);
+                mv.putExtra("kind", "photo");
+                mv.putExtra("url", pollMediaUrl);
+                mv.putExtra("msg_id", msgId);
+                startActivity(mv);
+            });
+            LinearLayout.LayoutParams pmlp = new LinearLayout.LayoutParams(-1, ThemeManager.dp(this, 160));
+            pmlp.bottomMargin = ThemeManager.dp(this, 6);
+            pBox.addView(pmIv, pmlp);
+        }
+
+        if (!pollDesc.isEmpty()) {
+            TextView descTv = new TextView(this);
+            descTv.setText(pollDesc);
+            descTv.setTextSize(ThemeManager.sp(this, 14f));
+            descTv.setTextColor(out ? 0xFFFFFFFF : ThemeManager.textColor(this));
+            descTv.setPadding(0, 0, 0, ThemeManager.dp(this, 4));
+            pBox.addView(descTv);
+        }
 
         TextView q = new TextView(this);
         q.setText(poll.optString("question", en ? "Poll" : "Опрос"));
@@ -6289,6 +6469,7 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
         JSONArray opts = poll.optJSONArray("options");
         boolean anyChosen = false;
         final java.util.List<String> chosenList = new java.util.ArrayList<>();
+        final java.util.List<View> optViewsToInvalidate = new java.util.ArrayList<>();
         if (opts != null) {
             for (int i = 0; i < opts.length(); i++) {
                 JSONObject op = opts.optJSONObject(i);
@@ -6304,38 +6485,66 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
                 final boolean chosen = op.optBoolean("chosen", false);
                 final int pct = op.optInt("percent", 0);
                 final int cnt = op.optInt("count", 0);
+                final String optTextStr = op.optString("text", "");
+                final String optMediaUrl = op.optString("media_url", "");
 
-                android.widget.FrameLayout optWrap = new android.widget.FrameLayout(this);
-                int bgCol = out ? 0x22FFFFFF : (ThemeManager.isLight(this) ? 0x14000000 : 0x22FFFFFF);
-                optWrap.setBackgroundColor(bgCol);
-
-                if (canSeeResults && pct > 0) {
-                    View bar = new View(this);
-                    int barCol = chosen
-                        ? (out ? 0x66FFFFFF : (0x66000000 | (ThemeManager.getAccentColor(this) & 0x00FFFFFF)))
-                        : (out ? 0x33FFFFFF : (0x33000000 | (ThemeManager.getAccentColor(this) & 0x00FFFFFF)));
-                    bar.setBackgroundColor(barCol);
-                    optWrap.addView(bar, new android.widget.FrameLayout.LayoutParams(0, -1));
-                    optWrap.post(() -> {
-                        int w = optWrap.getWidth();
-                        if (w > 0) {
-                            android.view.ViewGroup.LayoutParams blp = bar.getLayoutParams();
-                            blp.width = Math.max(ThemeManager.dp(ChatActivity.this, 4), Math.round(w * (pct / 100f)));
-                            bar.setLayoutParams(blp);
+                final LinearLayout optWrap = new LinearLayout(this);
+                optWrap.setOrientation(LinearLayout.VERTICAL);
+                final int bgCol = out ? 0x22FFFFFF : (ThemeManager.isLight(this) ? 0x14000000 : 0x22FFFFFF);
+                final int barCol = chosen
+                    ? (out ? 0x66FFFFFF : (0x66000000 | (ThemeManager.getAccentColor(this) & 0x00FFFFFF)))
+                    : (out ? 0x33FFFFFF : (0x33000000 | (ThemeManager.getAccentColor(this) & 0x00FFFFFF)));
+                final boolean drawFill = canSeeResults && pct > 0;
+                final int minBarPx = ThemeManager.dp(this, 4);
+                optWrap.setBackground(new android.graphics.drawable.Drawable() {
+                    final android.graphics.Paint p = new android.graphics.Paint();
+                    @Override public void draw(android.graphics.Canvas canvas) {
+                        android.graphics.Rect b = getBounds();
+                        p.setColor(bgCol);
+                        canvas.drawRect(b, p);
+                        if (drawFill && b.width() > 0) {
+                            p.setColor(barCol);
+                            float fw = Math.max(minBarPx, b.width() * (pct / 100f) * barAnimFrac[0]);
+                            canvas.drawRect(b.left, b.top, Math.min(b.right, b.left + fw), b.bottom, p);
                         }
-                    });
-                }
+                    }
+                    @Override public void setAlpha(int alpha) {}
+                    @Override public void setColorFilter(android.graphics.ColorFilter cf) {}
+                    @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+                });
+                optViewsToInvalidate.add(optWrap);
 
                 LinearLayout row = new LinearLayout(this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setPadding(ThemeManager.dp(this, 8), ThemeManager.dp(this, 7), ThemeManager.dp(this, 8), ThemeManager.dp(this, 7));
 
-                TextView labelTv = new TextView(this);
-                labelTv.setText((chosen ? "✓ " : "") + op.optString("text", ""));
+                final boolean[] checkState = new boolean[]{ chosen };
+                final View checkView = (allowsMult && !isClosed) ? makeMetroPollCheckBox(checkState, out) : null;
+                if (checkView != null) {
+                    int cbSz = ThemeManager.dp(this, 19);
+                    LinearLayout.LayoutParams cblp = new LinearLayout.LayoutParams(cbSz, cbSz);
+                    cblp.rightMargin = ThemeManager.dp(this, 8);
+                    row.addView(checkView, cblp);
+                }
+
+                String prefix = "";
+                if (isQuiz && (anyChosen || isClosed) && correctOptId >= 0) {
+                    if (i == correctOptId) prefix = "✓ ";
+                    else if (chosen) prefix = "✗ ";
+                } else if (chosen && checkView == null) {
+                    prefix = "✓ ";
+                }
+                final TextView labelTv = new TextView(this);
+                labelTv.setText(prefix + optTextStr);
                 labelTv.setTextSize(ThemeManager.sp(this, 14f));
                 labelTv.setTypeface(chosen ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-                labelTv.setTextColor(out ? 0xFFFFFFFF : ThemeManager.textColor(this));
+                int optColor = out ? 0xFFFFFFFF : ThemeManager.textColor(this);
+                if (isQuiz && (anyChosen || isClosed) && correctOptId >= 0) {
+                    if (i == correctOptId) optColor = 0xFF66BB6A;
+                    else if (chosen) optColor = 0xFFEF5350;
+                }
+                labelTv.setTextColor(optColor);
                 row.addView(labelTv, new LinearLayout.LayoutParams(0, -2, 1f));
 
                 if (canSeeResults) {
@@ -6347,13 +6556,49 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
                     resTv.setPadding(ThemeManager.dp(this, 8), 0, 0, 0);
                     row.addView(resTv);
                 }
-                optWrap.addView(row, new android.widget.FrameLayout.LayoutParams(-1, -2));
+                optWrap.addView(row, new LinearLayout.LayoutParams(-1, -2));
+
+                if (!optMediaUrl.isEmpty()) {
+                    final ImageView omIv = new ImageView(this);
+                    omIv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                    omIv.setBackgroundColor(0x22000000);
+                    omIv.setTag(optMediaUrl);
+                    ApiClient.loadImage(this, optMediaUrl, true, bmp -> {
+                        if (bmp != null && optMediaUrl.equals(omIv.getTag())) omIv.setImageBitmap(bmp);
+                    });
+                    LinearLayout.LayoutParams omlp = new LinearLayout.LayoutParams(-1, ThemeManager.dp(this, 90));
+                    omlp.setMargins(ThemeManager.dp(this, 8), 0, ThemeManager.dp(this, 8), ThemeManager.dp(this, 6));
+                    optWrap.addView(omIv, omlp);
+                }
 
                 LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(-1, -2);
                 olp.topMargin = ThemeManager.dp(this, 4);
                 if (!isClosed) {
                     final boolean curAnyChosen = anyChosen;
                     optWrap.setOnClickListener(v -> {
+                        optWrap.animate().cancel();
+                        optWrap.setScaleX(0.95f);
+                        optWrap.setScaleY(0.95f);
+                        optWrap.animate().scaleX(1f).scaleY(1f).setDuration(220)
+                            .setInterpolator(new android.view.animation.OvershootInterpolator(2.2f)).start();
+
+                        if (allowsMult && !curAnyChosen) {
+                            if (chosenList.contains(optId)) {
+                                chosenList.remove(optId);
+                                checkState[0] = false;
+                            } else {
+                                chosenList.add(optId);
+                                checkState[0] = true;
+                            }
+                            if (checkView != null) {
+                                checkView.invalidate();
+                                checkView.setScaleX(0.65f);
+                                checkView.setScaleY(0.65f);
+                                checkView.animate().scaleX(1f).scaleY(1f).setDuration(200)
+                                    .setInterpolator(new android.view.animation.OvershootInterpolator(2.6f)).start();
+                            }
+                            return;
+                        }
                         String nextOpts;
                         if (allowsMult) {
                             java.util.List<String> next = new java.util.ArrayList<>(chosenList);
@@ -6365,9 +6610,14 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
                             else if (curAnyChosen && !allowsRevote) return;
                             else nextOpts = optId;
                         }
+                        animatePollMsgIds.add(msgId);
                         ApiClient.getJson(this,
                             "/vote_poll?id=" + ApiClient.enc(chatId) + "&msg_id=" + msgId + "&options=" + ApiClient.enc(nextOpts),
                             (c, j, e) -> {
+                                if (j != null && !j.optBoolean("ok", true)) {
+                                    String err = j.optString("error", "");
+                                    if (!err.isEmpty()) android.widget.Toast.makeText(this, err, android.widget.Toast.LENGTH_SHORT).show();
+                                }
                                 fetchMessages(false);
                                 handler.postDelayed(() -> fetchMessages(false), 350);
                             });
@@ -6375,6 +6625,91 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
                 }
                 pBox.addView(optWrap, olp);
             }
+        }
+
+        if (animBars && !optViewsToInvalidate.isEmpty()) {
+            android.animation.ValueAnimator va = android.animation.ValueAnimator.ofFloat(0f, 1f);
+            va.setDuration(340);
+            va.setInterpolator(new DecelerateInterpolator(2.0f));
+            va.addUpdateListener(anim -> {
+                barAnimFrac[0] = (Float) anim.getAnimatedValue();
+                for (View ov : optViewsToInvalidate) ov.invalidate();
+            });
+            va.start();
+        }
+
+        if (canAddOption && !isClosed) {
+            TextView addOptBtn = new TextView(this);
+            addOptBtn.setText("+ " + (en ? "Add an Option" : "Добавить вариант"));
+            addOptBtn.setTextSize(ThemeManager.sp(this, 13.5f));
+            addOptBtn.setTextColor(out ? 0xFFFFFFFF : ThemeManager.getAccentColor(this));
+            addOptBtn.setBackgroundColor(out ? 0x18FFFFFF : (ThemeManager.isLight(this) ? 0x0C000000 : 0x18FFFFFF));
+            addOptBtn.setPadding(ThemeManager.dp(this, 8), ThemeManager.dp(this, 6), ThemeManager.dp(this, 8), ThemeManager.dp(this, 6));
+            LinearLayout.LayoutParams aolp = new LinearLayout.LayoutParams(-1, -2);
+            aolp.topMargin = ThemeManager.dp(this, 4);
+            addOptBtn.setOnClickListener(v -> {
+                final EditText et = new EditText(this);
+                et.setHint(en ? "Option text" : "Текст варианта");
+                et.setSingleLine(true);
+                ThemeManager.alert(this)
+                    .setTitle(en ? "Add an Option" : "Добавить вариант")
+                    .setView(et)
+                    .setPositiveButton(en ? "Add" : "Добавить", (d, w) -> {
+                        String val = et.getText().toString().trim();
+                        if (val.isEmpty()) return;
+                        ApiClient.getJson(this,
+                            "/add_poll_option?id=" + ApiClient.enc(chatId) + "&msg_id=" + msgId + "&text=" + ApiClient.enc(val),
+                            (c, j, e) -> {
+                                if (j != null && !j.optBoolean("ok", true)) {
+                                    String err = j.optString("error", "");
+                                    if (!err.isEmpty()) android.widget.Toast.makeText(this, err, android.widget.Toast.LENGTH_SHORT).show();
+                                }
+                                fetchMessages(false);
+                                handler.postDelayed(() -> fetchMessages(false), 350);
+                            });
+                    })
+                    .setNegativeButton(Strings.get(this, "cancel"), null)
+                    .show();
+            });
+            pBox.addView(addOptBtn, aolp);
+        }
+
+        if (allowsMult && !isClosed && !anyChosen) {
+            TextView voteBtn = new TextView(this);
+            voteBtn.setText(en ? "VOTE" : "ГОЛОСОВАТЬ");
+            voteBtn.setTextSize(ThemeManager.sp(this, 13f));
+            voteBtn.setTypeface(Typeface.DEFAULT_BOLD);
+            voteBtn.setGravity(Gravity.CENTER);
+            voteBtn.setTextColor(0xFFFFFFFF);
+            voteBtn.setBackgroundColor(ThemeManager.getAccentColor(this));
+            voteBtn.setPadding(ThemeManager.dp(this, 10), ThemeManager.dp(this, 7), ThemeManager.dp(this, 10), ThemeManager.dp(this, 7));
+            LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(-1, -2);
+            vlp.topMargin = ThemeManager.dp(this, 6);
+            voteBtn.setOnClickListener(v -> {
+                if (chosenList.isEmpty()) return;
+                animatePollMsgIds.add(msgId);
+                String nextOpts = android.text.TextUtils.join(",", chosenList);
+                ApiClient.getJson(this,
+                    "/vote_poll?id=" + ApiClient.enc(chatId) + "&msg_id=" + msgId + "&options=" + ApiClient.enc(nextOpts),
+                    (c, j, e) -> {
+                        if (j != null && !j.optBoolean("ok", true)) {
+                            String err = j.optString("error", "");
+                            if (!err.isEmpty()) android.widget.Toast.makeText(this, err, android.widget.Toast.LENGTH_SHORT).show();
+                        }
+                        fetchMessages(false);
+                        handler.postDelayed(() -> fetchMessages(false), 350);
+                    });
+            });
+            pBox.addView(voteBtn, vlp);
+        }
+
+        if (isQuiz && !quizExpl.isEmpty() && (anyChosen || isClosed)) {
+            TextView expTv = new TextView(this);
+            expTv.setText(quizExpl);
+            expTv.setTextSize(ThemeManager.sp(this, 12.5f));
+            expTv.setTextColor(out ? 0xDDFFFFFF : ThemeManager.subTextColor(this));
+            expTv.setPadding(0, ThemeManager.dp(this, 6), 0, 0);
+            pBox.addView(expTv);
         }
 
         LinearLayout foot = new LinearLayout(this);
@@ -6399,12 +6734,15 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
             retractTv.setTypeface(Typeface.DEFAULT_BOLD);
             retractTv.setTextColor(out ? 0xFFFFFFFF : ThemeManager.getAccentColor(this));
             retractTv.setPadding(ThemeManager.dp(this, 8), ThemeManager.dp(this, 2), 0, ThemeManager.dp(this, 2));
-            retractTv.setOnClickListener(v -> ApiClient.getJson(this,
-                "/vote_poll?id=" + ApiClient.enc(chatId) + "&msg_id=" + msgId + "&options=",
-                (c, j, e) -> {
-                    fetchMessages(false);
-                    handler.postDelayed(() -> fetchMessages(false), 350);
-                }));
+            retractTv.setOnClickListener(v -> {
+                animatePollMsgIds.add(msgId);
+                ApiClient.getJson(this,
+                    "/vote_poll?id=" + ApiClient.enc(chatId) + "&msg_id=" + msgId + "&options=",
+                    (c, j, e) -> {
+                        fetchMessages(false);
+                        handler.postDelayed(() -> fetchMessages(false), 350);
+                    });
+            });
             foot.addView(retractTv);
         }
 
@@ -6417,15 +6755,151 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
             votersBtn.setPadding(ThemeManager.dp(this, 10), ThemeManager.dp(this, 2), 0, ThemeManager.dp(this, 2));
             votersBtn.setOnClickListener(v -> showPollVotersDialog(msgId, poll));
             foot.addView(votersBtn);
-        } else if (!isAnon && !canGetVoters && !isClosed && totalVoters > 0) {
-            TextView hintTv = new TextView(this);
-            hintTv.setText(en ? "Vote to see voters" : "Проголосуйте для списка");
-            hintTv.setTextSize(ThemeManager.sp(this, 11f));
-            hintTv.setTextColor(out ? 0xAAFFFFFF : ThemeManager.subTextColor(this));
-            foot.addView(hintTv);
         }
+
         pBox.addView(foot, flp);
         return pBox;
+    }
+
+    private void showCreatePollDialog() {
+        final boolean en = Strings.isEn(this);
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(ThemeManager.dp(this, 16), ThemeManager.dp(this, 10), ThemeManager.dp(this, 16), ThemeManager.dp(this, 10));
+
+        final EditText qEt = new EditText(this);
+        qEt.setHint(en ? "Ask a question" : "Задайте вопрос");
+        qEt.setTextColor(ThemeManager.textColor(this));
+        qEt.setHintTextColor(ThemeManager.subTextColor(this));
+        box.addView(qEt);
+
+        TextView optHdr = new TextView(this);
+        optHdr.setText(en ? "Options" : "Варианты ответа");
+        optHdr.setTextSize(13);
+        optHdr.setTypeface(Typeface.DEFAULT_BOLD);
+        optHdr.setTextColor(ThemeManager.getAccentColor(this));
+        optHdr.setPadding(0, ThemeManager.dp(this, 10), 0, ThemeManager.dp(this, 4));
+        box.addView(optHdr);
+
+        final LinearLayout optsBox = new LinearLayout(this);
+        optsBox.setOrientation(LinearLayout.VERTICAL);
+        box.addView(optsBox);
+
+        final java.util.List<EditText> optFields = new java.util.ArrayList<>();
+        final Runnable addOptField = () -> {
+            if (optFields.size() >= 10) return;
+            EditText oe = new EditText(this);
+            oe.setHint((en ? "Option " : "Вариант ") + (optFields.size() + 1));
+            oe.setTextColor(ThemeManager.textColor(this));
+            oe.setHintTextColor(ThemeManager.subTextColor(this));
+            oe.setSingleLine(true);
+            optFields.add(oe);
+            optsBox.addView(oe);
+        };
+        addOptField.run();
+        addOptField.run();
+
+        TextView addMoreBtn = new TextView(this);
+        addMoreBtn.setText("+ " + (en ? "Add an Option" : "Добавить вариант"));
+        addMoreBtn.setTextSize(14);
+        addMoreBtn.setTextColor(ThemeManager.getAccentColor(this));
+        addMoreBtn.setPadding(0, ThemeManager.dp(this, 6), 0, ThemeManager.dp(this, 10));
+        addMoreBtn.setOnClickListener(v -> addOptField.run());
+        box.addView(addMoreBtn);
+
+        final com.metrogram.app.ui.MetroToggleSwitch swAnon = new com.metrogram.app.ui.MetroToggleSwitch(
+            this, en ? "Anonymous voting" : "Анонимное голосование");
+        swAnon.setChecked(!"private".equals(chatType));
+        box.addView(swAnon);
+
+        final com.metrogram.app.ui.MetroToggleSwitch swMult = new com.metrogram.app.ui.MetroToggleSwitch(
+            this, en ? "Multiple answers" : "Выбор нескольких ответов");
+        box.addView(swMult);
+
+        final com.metrogram.app.ui.MetroToggleSwitch swAddOpt = new com.metrogram.app.ui.MetroToggleSwitch(
+            this, en ? "Allow adding options" : "Разрешить добавлять варианты");
+        swAddOpt.setOnCheckedChangeListener((b, chk) -> {
+            if (chk && swAnon.isChecked()) swAnon.setChecked(false);
+        });
+        swAnon.setOnCheckedChangeListener((b, chk) -> {
+            if (chk && swAddOpt.isChecked()) swAddOpt.setChecked(false);
+        });
+        box.addView(swAddOpt);
+
+        final com.metrogram.app.ui.MetroToggleSwitch swQuiz = new com.metrogram.app.ui.MetroToggleSwitch(
+            this, en ? "Quiz mode" : "Режим викторины");
+        box.addView(swQuiz);
+
+        final LinearLayout quizBox = new LinearLayout(this);
+        quizBox.setOrientation(LinearLayout.VERTICAL);
+        quizBox.setVisibility(View.GONE);
+        final EditText correctEt = new EditText(this);
+        correctEt.setHint(en ? "Correct option number (1, 2...)" : "Номер правильного ответа (1, 2...)");
+        correctEt.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        correctEt.setText("1");
+        correctEt.setTextColor(ThemeManager.textColor(this));
+        correctEt.setHintTextColor(ThemeManager.subTextColor(this));
+        quizBox.addView(correctEt);
+
+        final EditText explEt = new EditText(this);
+        explEt.setHint(en ? "Explanation (optional)" : "Пояснение (необязательно)");
+        explEt.setTextColor(ThemeManager.textColor(this));
+        explEt.setHintTextColor(ThemeManager.subTextColor(this));
+        quizBox.addView(explEt);
+        box.addView(quizBox);
+
+        swQuiz.setOnCheckedChangeListener((b, chk) -> {
+            quizBox.setVisibility(chk ? View.VISIBLE : View.GONE);
+            if (chk) {
+                swMult.setChecked(false);
+                swAddOpt.setChecked(false);
+            }
+        });
+
+        sv.addView(box);
+        ThemeManager.alert(this)
+            .setTitle(en ? "New Poll" : "Новый опрос")
+            .setView(sv)
+            .setPositiveButton(en ? "Create" : "Создать", (d, w) -> {
+                try {
+                    String q = qEt.getText().toString().trim();
+                    JSONArray oArr = new JSONArray();
+                    for (EditText oe : optFields) {
+                        String val = oe.getText().toString().trim();
+                        if (!val.isEmpty()) oArr.put(val);
+                    }
+                    if (q.isEmpty() || oArr.length() < 2) {
+                        android.widget.Toast.makeText(this, en ? "Enter question and at least 2 options" : "Введите вопрос и минимум 2 варианта", android.widget.Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    JSONObject body = new JSONObject();
+                    body.put("cid", chatId);
+                    body.put("thread_id", activeThreadId);
+                    body.put("reply_to_id", replyToId);
+                    body.put("question", q);
+                    body.put("options", oArr);
+                    body.put("is_anonymous", swAnon.isChecked());
+                    body.put("allows_multiple", swMult.isChecked());
+                    body.put("allow_adding_options", swAddOpt.isChecked());
+                    body.put("is_quiz", swQuiz.isChecked());
+                    int cIdx = 0;
+                    try { cIdx = Math.max(0, Integer.parseInt(correctEt.getText().toString().trim()) - 1); } catch (Exception ignored) {}
+                    body.put("correct_idx", cIdx);
+                    body.put("explanation", explEt.getText().toString().trim());
+                    cancelReplyOrEdit();
+                    ApiClient.postJson(this, "/create_poll", body.toString(), (c, j, e) -> {
+                        if (j != null && !j.optBoolean("ok", true)) {
+                            String err = j.optString("error", "");
+                            if (!err.isEmpty()) android.widget.Toast.makeText(this, err, android.widget.Toast.LENGTH_SHORT).show();
+                        }
+                        fetchMessages(true);
+                        handler.postDelayed(() -> fetchMessages(true), 350);
+                    });
+                } catch (Exception ignored) {}
+            })
+            .setNegativeButton(Strings.get(this, "cancel"), null)
+            .show();
     }
 
     private void showPollVotersDialog(final long msgId, JSONObject poll) {
@@ -6510,4 +6984,55 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
             }
         });
     }
+
+    private void handleIncomingSharePayload(Intent it) {
+        if (it == null) return;
+        final String sText = it.getStringExtra("share_text");
+        final ArrayList<String> sPaths = it.getStringArrayListExtra("share_paths");
+        final ArrayList<String> sMimes = it.getStringArrayListExtra("share_mimes");
+        final ArrayList<String> sNames = it.getStringArrayListExtra("share_names");
+        it.removeExtra("share_text");
+        it.removeExtra("share_paths");
+        it.removeExtra("share_mimes");
+        it.removeExtra("share_names");
+
+        if (sText != null && !sText.isEmpty() && msgInput != null) {
+            msgInput.setText(sText);
+            msgInput.setSelection(sText.length());
+        }
+        if (sPaths == null || sPaths.isEmpty()) return;
+
+        android.widget.Toast.makeText(this, Strings.isEn(this) ? "Sending..." : "Отправка...", android.widget.Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            for (int i = 0; i < sPaths.size(); i++) {
+                final String p = sPaths.get(i);
+                final String mime = (sMimes != null && i < sMimes.size() && sMimes.get(i) != null) ? sMimes.get(i) : "";
+                final String name = (sNames != null && i < sNames.size() && sNames.get(i) != null) ? sNames.get(i) : "file.bin";
+                final boolean isLast = (i == sPaths.size() - 1);
+                java.io.File f = new java.io.File(p);
+                if (!f.exists()) continue;
+                try (java.io.FileInputStream fis = new java.io.FileInputStream(f)) {
+                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = fis.read(buf)) > 0) bos.write(buf, 0, n);
+                    boolean isVid = mime.startsWith("video/");
+                    boolean isImg = mime.startsWith("image/");
+                    String ep = isVid ? "/upload_video" : (isImg ? "/upload_photo" : "/upload_file");
+                    String fld = isVid ? "video" : (isImg ? "photo" : "file");
+                    ApiClient.uploadBytes(this, ep + "?id=" + ApiClient.enc(chatId) + "&thread_id=" + ApiClient.enc(activeThreadId), fld, name, bos.toByteArray(),
+                        (c, j, e) -> {
+                            if (c != 200 && j != null && !j.optString("error", "").isEmpty()) {
+                                android.widget.Toast.makeText(this, j.optString("error"), android.widget.Toast.LENGTH_SHORT).show();
+                            }
+                            if (isLast) fetchMessages(true);
+                        });
+                } catch (Exception ignored) {
+                } finally {
+                    try { f.delete(); } catch (Exception ignored) {}
+                }
+            }
+        }).start();
+    }
+
 }

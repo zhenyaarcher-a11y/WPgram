@@ -25,7 +25,7 @@ public class MetroPivotView extends ViewGroup {
 
     public MetroPivotView(Context context) {
         super(context);
-        scroller = new Scroller(context, new DecelerateInterpolator(2.2f));
+        scroller = new Scroller(context, MetroTurnstile.EASE_OUT_QUINT);
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
     }
 

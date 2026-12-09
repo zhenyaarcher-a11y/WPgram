@@ -77,6 +77,14 @@ public class MainActivity extends Activity {
     private android.animation.ValueAnimator fullscreenAnim;
     public static String pendingSplitCid = "", pendingSplitTitle = "", pendingSplitType = "private";
 
+    private String pendingShareText = "";
+    private final ArrayList<String> pendingSharePaths = new ArrayList<>();
+    private final ArrayList<String> pendingShareMimes = new ArrayList<>();
+    private final ArrayList<String> pendingShareNames = new ArrayList<>();
+    private boolean sharePreparing = false;
+    private LinearLayout shareBanner;
+    private TextView shareBannerTv;
+
     // Profile views
     private ImageView myProfAvatar;
     private TextView myProfName, myProfSub, myProfBio;
@@ -103,7 +111,9 @@ public class MainActivity extends Activity {
         }
         com.metrogram.app.net.TdLibEngine.isEnglish = Strings.isEn(this);
         lastThemeKey = ThemeManager.isLight(this) + ":" + ThemeManager.getAccentHex(this) + ":" + ThemeManager.getLang(this) + ":" + ThemeManager.getUiScale(this);
+        com.metrogram.app.net.LocalServerManager.ensureStarted(this);
         buildUi();
+        handleIncomingShareIntent(getIntent());
         requestRuntimePermissions();
         handler.postDelayed(() -> com.metrogram.app.util.UpdateChecker.check(this, false), 1200);
         try { if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(new Intent(this, MetrogramNotifyService.class)); else startService(new Intent(this, MetrogramNotifyService.class)); } catch (Exception ignored) {}
@@ -130,6 +140,13 @@ public class MainActivity extends Activity {
         if (!need.isEmpty()) {
             requestPermissions(need.toArray(new String[0]), 200);
         }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIncomingShareIntent(intent);
     }
 
     @Override
@@ -294,6 +311,30 @@ public class MainActivity extends Activity {
         selCountTv.setTextColor(ThemeManager.getAccentColor(this));
         selectionBar.addView(selCountTv, new LinearLayout.LayoutParams(0, -2, 1f));
         header.addView(selectionBar);
+
+        shareBanner = new LinearLayout(this);
+        shareBanner.setOrientation(LinearLayout.HORIZONTAL);
+        shareBanner.setGravity(Gravity.CENTER_VERTICAL);
+        shareBanner.setBackgroundColor(ThemeManager.getAccentColor(this));
+        int sbp = ThemeManager.dp(this, 8);
+        shareBanner.setPadding(sbp, sbp, sbp, sbp);
+        shareBanner.setVisibility(View.GONE);
+        shareBannerTv = new TextView(this);
+        shareBannerTv.setTextColor(0xFFFFFFFF);
+        shareBannerTv.setTextSize(ThemeManager.sp(this, 13));
+        shareBannerTv.setSingleLine(true);
+        shareBannerTv.setEllipsize(TextUtils.TruncateAt.END);
+        shareBanner.addView(shareBannerTv, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView shareCancelTv = new TextView(this);
+        shareCancelTv.setText("✕");
+        shareCancelTv.setTextColor(0xFFFFFFFF);
+        shareCancelTv.setTextSize(ThemeManager.sp(this, 15));
+        shareCancelTv.setPadding(ThemeManager.dp(this, 10), 0, ThemeManager.dp(this, 4), 0);
+        shareCancelTv.setOnClickListener(v -> clearPendingShare());
+        shareBanner.addView(shareCancelTv);
+        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(-1, -2);
+        sblp.topMargin = ThemeManager.dp(this, 6);
+        header.addView(shareBanner, sblp);
 
         pivotHeaderScroll = new HorizontalScrollView(this);
         pivotHeaderScroll.setHorizontalScrollBarEnabled(false);
@@ -483,8 +524,8 @@ public class MainActivity extends Activity {
             splitDivider.setVisibility(View.VISIBLE);
         }
         fullscreenAnim = android.animation.ValueAnimator.ofInt(startW, endW);
-        fullscreenAnim.setDuration(240);
-        fullscreenAnim.setInterpolator(new android.view.animation.DecelerateInterpolator(1.8f));
+        fullscreenAnim.setDuration(360);
+        fullscreenAnim.setInterpolator(com.metrogram.app.ui.MetroTurnstile.EASE_OUT_QUINT);
         fullscreenAnim.addUpdateListener(anim -> {
             int w = (Integer) anim.getAnimatedValue();
             android.view.ViewGroup.LayoutParams lp = splitLeftPane.getLayoutParams();
@@ -550,6 +591,7 @@ public class MainActivity extends Activity {
             intent.putExtra("title", title);
             intent.putExtra("type", type);
             intent.putExtra("embedded", true);
+            attachPendingShareExtras(intent);
             android.view.Window w = localActMgr.startActivity("active_chat", intent);
             if (w != null) {
                 View decor = w.getDecorView();
@@ -592,13 +634,17 @@ public class MainActivity extends Activity {
                 else selectedIds.add(it.cid);
                 updateSelectionUi();
                 ad.notifyDataSetChanged();
+            } else if (sharePreparing) {
+                android.widget.Toast.makeText(this, Strings.isEn(this) ? "Preparing shared files..." : "Подготовка файлов...", android.widget.Toast.LENGTH_SHORT).show();
             } else if (isTabletMode) {
+                if (hasPendingShare()) activeSplitCid = "";
                 openChatInSplitPane(it.cid, it.title, it.type);
             } else {
                 Intent intent = new Intent(this, ChatActivity.class);
                 intent.putExtra("cid", it.cid);
                 intent.putExtra("title", it.title);
                 intent.putExtra("type", it.type);
+                attachPendingShareExtras(intent);
                 startActivity(intent);
             }
         });
@@ -688,7 +734,7 @@ public class MainActivity extends Activity {
         box.addView(makeSettingRow(Strings.get(this, "accounts"), Strings.get(this, "accounts_sub"),
             v -> startActivity(new Intent(this, AuthActivity.class))));
 
-        box.addView(makeSettingRow(Strings.get(this, "check_updates"), "GitHub • v" + com.metrogram.app.util.UpdateChecker.getCurrentVersion(this), v -> com.metrogram.app.util.UpdateChecker.check(this, true)));
+        box.addView(makeSettingRow(Strings.get(this, "check_updates"), (com.metrogram.app.BuildConfig.SELF_UPDATE_ENABLED ? "GitHub • v" : "F-Droid • v") + com.metrogram.app.util.UpdateChecker.getCurrentVersion(this), v -> com.metrogram.app.util.UpdateChecker.check(this, true)));
         box.addView(makeSettingRow(Strings.get(this, "report_bug"), Strings.get(this, "report_bug_sub"),
             v -> startActivity(new Intent(this, ReportBugActivity.class))));
         box.addView(makeSettingRow(Strings.get(this, "logout"), Strings.get(this, "logout_sub"), v -> {
@@ -1426,4 +1472,116 @@ public class MainActivity extends Activity {
             c.restore();
         }
     }
+
+    private boolean hasPendingShare() {
+        return !pendingShareText.isEmpty() || !pendingSharePaths.isEmpty();
+    }
+
+    private void clearPendingShare() {
+        pendingShareText = "";
+        pendingSharePaths.clear();
+        pendingShareMimes.clear();
+        pendingShareNames.clear();
+        sharePreparing = false;
+        updateShareBanner();
+    }
+
+    private void attachPendingShareExtras(Intent intent) {
+        if (!hasPendingShare()) return;
+        if (!pendingShareText.isEmpty()) intent.putExtra("share_text", pendingShareText);
+        if (!pendingSharePaths.isEmpty()) {
+            intent.putStringArrayListExtra("share_paths", new ArrayList<>(pendingSharePaths));
+            intent.putStringArrayListExtra("share_mimes", new ArrayList<>(pendingShareMimes));
+            intent.putStringArrayListExtra("share_names", new ArrayList<>(pendingShareNames));
+        }
+        clearPendingShare();
+    }
+
+    private void updateShareBanner() {
+        if (shareBanner == null || shareBannerTv == null) return;
+        boolean en = Strings.isEn(this);
+        if (sharePreparing) {
+            shareBannerTv.setText(en ? "Preparing shared files..." : "Подготовка файлов...");
+            shareBanner.setVisibility(View.VISIBLE);
+        } else if (hasPendingShare()) {
+            int cnt = pendingSharePaths.size();
+            String msg = cnt > 0
+                ? (en ? ("Select a chat to share (" + cnt + ")") : ("Выберите чат для отправки (" + cnt + ")"))
+                : (en ? "Select a chat to share text" : "Выберите чат для отправки текста");
+            shareBannerTv.setText(msg);
+            shareBanner.setVisibility(View.VISIBLE);
+        } else {
+            shareBanner.setVisibility(View.GONE);
+        }
+    }
+
+    private void handleIncomingShareIntent(Intent intent) {
+        if (intent == null) return;
+        String action = intent.getAction();
+        if (!Intent.ACTION_SEND.equals(action) && !Intent.ACTION_SEND_MULTIPLE.equals(action)) return;
+        clearPendingShare();
+        String txt = intent.getStringExtra(Intent.EXTRA_TEXT);
+        if (txt == null) txt = intent.getStringExtra(Intent.EXTRA_SUBJECT);
+        if (txt != null) pendingShareText = txt;
+
+        final List<android.net.Uri> uris = new ArrayList<>();
+        if (Intent.ACTION_SEND.equals(action)) {
+            android.net.Uri u = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (u != null) uris.add(u);
+        } else {
+            ArrayList<android.net.Uri> list = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (list != null) uris.addAll(list);
+        }
+        if (uris.isEmpty()) {
+            updateShareBanner();
+            return;
+        }
+        sharePreparing = true;
+        updateShareBanner();
+        final String fallbackMime = intent.getType() != null ? intent.getType() : "application/octet-stream";
+        new Thread(() -> {
+            final ArrayList<String> paths = new ArrayList<>();
+            final ArrayList<String> mimes = new ArrayList<>();
+            final ArrayList<String> names = new ArrayList<>();
+            for (int i = 0; i < uris.size(); i++) {
+                android.net.Uri u = uris.get(i);
+                if (u == null) continue;
+                try {
+                    String mime = getContentResolver().getType(u);
+                    if (mime == null || mime.isEmpty()) mime = fallbackMime;
+                    String name = null;
+                    try (android.database.Cursor c = getContentResolver().query(u, new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                        if (c != null && c.moveToFirst()) name = c.getString(0);
+                    } catch (Exception ignored) {}
+                    if (name == null || name.trim().isEmpty()) {
+                        String ext = mime.startsWith("image/") ? ".jpg" : (mime.startsWith("video/") ? ".mp4" : (mime.startsWith("audio/") ? ".mp3" : ".bin"));
+                        name = "shared_" + (i + 1) + ext;
+                    }
+                    java.io.File out = new java.io.File(getCacheDir(), "share_" + System.currentTimeMillis() + "_" + i + "_" + name.replaceAll("[^a-zA-Z0-9._-]", "_"));
+                    try (java.io.InputStream is = getContentResolver().openInputStream(u);
+                         java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) {
+                        if (is != null) {
+                            byte[] buf = new byte[16384];
+                            int n;
+                            while ((n = is.read(buf)) > 0) fos.write(buf, 0, n);
+                            paths.add(out.getAbsolutePath());
+                            mimes.add(mime);
+                            names.add(name);
+                        }
+                    }
+                } catch (Exception ignored) {}
+            }
+            runOnUiThread(() -> {
+                pendingSharePaths.clear();
+                pendingShareMimes.clear();
+                pendingShareNames.clear();
+                pendingSharePaths.addAll(paths);
+                pendingShareMimes.addAll(mimes);
+                pendingShareNames.addAll(names);
+                sharePreparing = false;
+                updateShareBanner();
+            });
+        }).start();
+    }
+
 }

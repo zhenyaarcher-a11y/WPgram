@@ -1438,14 +1438,48 @@ public class TdLibEngine implements Client.ResultHandler {
                 if (mpl.poll != null) {
                     JSONObject po = new JSONObject();
                     po.put("question", mpl.poll.question != null ? mpl.poll.question.text : (isEnglish ? "Poll" : "Опрос"));
+                    if (mpl.description != null && mpl.description.text != null && !mpl.description.text.isEmpty()) {
+                        po.put("description", mpl.description.text);
+                    }
+                    po.put("can_add_option", mpl.canAddOption);
+                    if (mpl.media instanceof TdApi.PollMediaPhoto) {
+                        TdApi.Photo ph = ((TdApi.PollMediaPhoto) mpl.media).photo;
+                        if (ph != null && ph.sizes != null && ph.sizes.length > 0) {
+                            TdApi.File pf = ph.sizes[ph.sizes.length - 1].photo;
+                            TdApi.File lf = files.get(pf.id);
+                            if (lf != null) pf = lf;
+                            po.put("media_url", "/photo?file_id=" + fileUrlParam(pf));
+                        }
+                    } else if (mpl.media instanceof TdApi.PollMediaVideo) {
+                        TdApi.Video vid = ((TdApi.PollMediaVideo) mpl.media).video;
+                        if (vid != null && vid.thumbnail != null && vid.thumbnail.file != null) {
+                            po.put("media_url", "/photo?file_id=" + fileUrlParam(vid.thumbnail.file));
+                        }
+                    }
                     po.put("total_voters", mpl.poll.totalVoterCount);
+                    JSONArray pRec = new JSONArray();
+                    if (mpl.poll.recentVoterIds != null) {
+                        for (TdApi.MessageSender ms : mpl.poll.recentVoterIds) {
+                            if (ms instanceof TdApi.MessageSenderUser) pRec.put(String.valueOf(((TdApi.MessageSenderUser) ms).userId));
+                            else if (ms instanceof TdApi.MessageSenderChat) pRec.put(String.valueOf(((TdApi.MessageSenderChat) ms).chatId));
+                        }
+                    }
+                    po.put("recent_voters", pRec);
                     po.put("is_anonymous", mpl.poll.isAnonymous);
                     po.put("is_closed", mpl.poll.isClosed);
                     po.put("can_see_results", mpl.poll.canSeeResults);
                     po.put("can_get_voters", mpl.poll.canGetVoters);
                     po.put("allows_multiple", mpl.poll.allowsMultipleAnswers);
                     po.put("allows_revoting", mpl.poll.allowsRevoting);
-                    po.put("is_quiz", mpl.poll.type instanceof TdApi.PollTypeQuiz);
+                    boolean isQuiz = mpl.poll.type instanceof TdApi.PollTypeQuiz;
+                    po.put("is_quiz", isQuiz);
+                    if (isQuiz) {
+                        TdApi.PollTypeQuiz qt = (TdApi.PollTypeQuiz) mpl.poll.type;
+                        po.put("correct_option_id", (qt.correctOptionIds != null && qt.correctOptionIds.length > 0) ? qt.correctOptionIds[0] : -1);
+                        if (qt.explanation != null && qt.explanation.text != null && !qt.explanation.text.isEmpty()) {
+                            po.put("explanation", qt.explanation.text);
+                        }
+                    }
                     JSONArray opts = new JSONArray();
                     if (mpl.poll.options != null) {
                         for (int oi = 0; oi < mpl.poll.options.length; oi++) {
@@ -1456,6 +1490,23 @@ public class TdLibEngine implements Client.ResultHandler {
                             oo.put("percent", opt.votePercentage);
                             oo.put("count", opt.voterCount);
                             oo.put("chosen", opt.isChosen);
+                            if (opt.media instanceof TdApi.PollMediaPhoto) {
+                                TdApi.Photo oph = ((TdApi.PollMediaPhoto) opt.media).photo;
+                                if (oph != null && oph.sizes != null && oph.sizes.length > 0) {
+                                    TdApi.File opf = oph.sizes[oph.sizes.length - 1].photo;
+                                    TdApi.File olf = files.get(opf.id);
+                                    if (olf != null) opf = olf;
+                                    oo.put("media_url", "/photo?file_id=" + fileUrlParam(opf));
+                                }
+                            }
+                            JSONArray oRec = new JSONArray();
+                            if (opt.recentVoterIds != null) {
+                                for (TdApi.MessageSender ms : opt.recentVoterIds) {
+                                    if (ms instanceof TdApi.MessageSenderUser) oRec.put(String.valueOf(((TdApi.MessageSenderUser) ms).userId));
+                                    else if (ms instanceof TdApi.MessageSenderChat) oRec.put(String.valueOf(((TdApi.MessageSenderChat) ms).chatId));
+                                }
+                            }
+                            oo.put("recent_voters", oRec);
                             opts.put(oo);
                         }
                     }
@@ -2530,7 +2581,8 @@ public class TdLibEngine implements Client.ResultHandler {
         return out;
     }
 
-    public void votePoll(long chatId, long msgId, String optionsCsv) {
+    public JSONObject votePoll(long chatId, long msgId, String optionsCsv) {
+        JSONObject out = new JSONObject();
         try {
             int[] ids;
             if (optionsCsv == null || optionsCsv.trim().isEmpty()) {
@@ -2549,7 +2601,106 @@ public class TdLibEngine implements Client.ResultHandler {
                 TdApi.Message fresh = (TdApi.Message) callSync(new TdApi.GetMessage(chatId, msgId), 4000);
                 if (fresh != null) msgCache.put(msgId, fresh);
             } catch (Exception ignored) {}
-        } catch (Exception ignored) {}
+            out.put("ok", true);
+        } catch (Exception ex) {
+            try {
+                out.put("ok", false);
+                out.put("error", ex.getMessage() != null ? ex.getMessage() : "Error");
+            } catch (Exception ignored) {}
+        }
+        return out;
+    }
+
+    public JSONObject createPoll(long chatId, long threadId, long replyToId, String payloadJson) {
+        JSONObject out = new JSONObject();
+        try {
+            JSONObject req = new JSONObject(payloadJson);
+            String question = req.optString("question", "").trim();
+            JSONArray optsJson = req.optJSONArray("options");
+            if (question.isEmpty() || optsJson == null || optsJson.length() < 2) {
+                out.put("ok", false);
+                out.put("error", isEnglish ? "Enter question and at least 2 options" : "Введите вопрос и минимум 2 варианта");
+                return out;
+            }
+            List<TdApi.InputPollOption> optList = new ArrayList<>();
+            for (int i = 0; i < optsJson.length(); i++) {
+                String ot = optsJson.optString(i, "").trim();
+                if (!ot.isEmpty()) {
+                    optList.add(new TdApi.InputPollOption(new TdApi.FormattedText(ot, null), null));
+                }
+            }
+            if (optList.size() < 2) {
+                out.put("ok", false);
+                out.put("error", isEnglish ? "At least 2 non-empty options required" : "Нужно минимум 2 непустых варианта");
+                return out;
+            }
+            boolean isAnon = req.optBoolean("is_anonymous", true);
+            boolean allowsMult = req.optBoolean("allows_multiple", false);
+            boolean allowAdd = req.optBoolean("allow_adding_options", false) && !isAnon;
+            boolean isQuiz = req.optBoolean("is_quiz", false);
+            int correctIdx = req.optInt("correct_idx", 0);
+            String expl = req.optString("explanation", "").trim();
+
+            TdApi.InputPollType pollType;
+            if (isQuiz) {
+                if (correctIdx < 0 || correctIdx >= optList.size()) correctIdx = 0;
+                TdApi.FormattedText expFt = expl.isEmpty() ? null : new TdApi.FormattedText(expl, null);
+                pollType = new TdApi.InputPollTypeQuiz(new int[]{correctIdx}, expFt, null);
+                allowsMult = false;
+            } else {
+                pollType = new TdApi.InputPollTypeRegular(allowAdd);
+            }
+
+            TdApi.InputMessageReplyTo rep = replyToId > 0 ? new TdApi.InputMessageReplyToMessage(replyToId, null, 0, "") : null;
+            TdApi.InputMessagePoll content = new TdApi.InputMessagePoll(
+                new TdApi.FormattedText(question, null),
+                optList.toArray(new TdApi.InputPollOption[0]),
+                null,
+                null,
+                isAnon,
+                allowsMult,
+                !isQuiz,
+                false,
+                null,
+                false,
+                false,
+                pollType,
+                0,
+                0,
+                false
+            );
+            callSync(new TdApi.SendMessage(chatId, makeTopic(threadId), rep, null, null, content), 8000);
+            out.put("ok", true);
+        } catch (Exception ex) {
+            try {
+                out.put("ok", false);
+                out.put("error", ex.getMessage() != null ? ex.getMessage() : "Error");
+            } catch (Exception ignored) {}
+        }
+        return out;
+    }
+
+    public JSONObject addPollOption(long chatId, long msgId, String text) {
+        JSONObject out = new JSONObject();
+        try {
+            if (text == null || text.trim().isEmpty()) {
+                out.put("ok", false);
+                return out;
+            }
+            TdApi.InputPollOption opt = new TdApi.InputPollOption(new TdApi.FormattedText(text.trim(), null), null);
+            callSync(new TdApi.AddPollOption(chatId, msgId, opt), 6000);
+            try {
+                TdApi.Message fresh = (TdApi.Message) callSync(new TdApi.GetMessage(chatId, msgId), 4000);
+                if (fresh != null) msgCache.put(msgId, fresh);
+            } catch (Exception ignored) {}
+            out.put("ok", true);
+        } catch (Exception ex) {
+            try {
+                out.put("ok", false);
+                out.put("error", ex.getMessage() != null ? ex.getMessage() : "Error");
+            } catch (Exception ignored) {}
+        }
+        return out;
     }
 
     public JSONObject getPollVoters(long chatId, long msgId) {
@@ -2627,6 +2778,8 @@ public class TdLibEngine implements Client.ResultHandler {
                 else if ("underline".equals(t)) tp = new TdApi.TextEntityTypeUnderline();
                 else if ("strikethrough".equals(t)) tp = new TdApi.TextEntityTypeStrikethrough();
                 else if ("code".equals(t)) tp = new TdApi.TextEntityTypeCode();
+                else if ("pre".equals(t)) tp = new TdApi.TextEntityTypePre();
+                else if ("pre_code".equals(t)) tp = new TdApi.TextEntityTypePreCode(o.optString("lang", ""));
                 else if ("spoiler".equals(t)) tp = new TdApi.TextEntityTypeSpoiler();
                 else if ("blockquote".equals(t)) tp = new TdApi.TextEntityTypeBlockQuote();
                 else if ("text_url".equals(t)) {
@@ -2645,10 +2798,65 @@ public class TdLibEngine implements Client.ResultHandler {
     public void sendText(long chatId, long threadId, String text, long replyToId) throws Exception {
         sendText(chatId, threadId, text, replyToId, null);
     }
+    private static TdApi.FormattedText parseBacktickMarkdown(String text) {
+        if (text == null || !text.contains("`")) return new TdApi.FormattedText(text, null);
+        try {
+            StringBuilder clean = new StringBuilder();
+            List<TdApi.TextEntity> ents = new ArrayList<>();
+            int i = 0, n = text.length();
+            while (i < n) {
+                if (i + 2 < n && text.charAt(i) == '`' && text.charAt(i + 1) == '`' && text.charAt(i + 2) == '`') {
+                    int end = text.indexOf("```", i + 3);
+                    if (end > i + 3) {
+                        String inner = text.substring(i + 3, end);
+                        String lang = "";
+                        int nl = inner.indexOf('\n');
+                        if (nl > 0 && nl <= 24) {
+                            String cand = inner.substring(0, nl).trim();
+                            if (cand.matches("[A-Za-z0-9_+.#-]+")) {
+                                lang = cand;
+                                inner = inner.substring(nl + 1);
+                            }
+                        } else if (inner.startsWith("\n")) {
+                            inner = inner.substring(1);
+                        }
+                        if (inner.endsWith("\n")) inner = inner.substring(0, inner.length() - 1);
+                        int off = clean.length();
+                        clean.append(inner);
+                        if (inner.length() > 0) {
+                            ents.add(new TdApi.TextEntity(off, inner.length(),
+                                lang.isEmpty() ? new TdApi.TextEntityTypePre() : new TdApi.TextEntityTypePreCode(lang)));
+                        }
+                        i = end + 3;
+                        continue;
+                    }
+                }
+                if (text.charAt(i) == '`') {
+                    int end = text.indexOf('`', i + 1);
+                    if (end > i + 1 && text.substring(i + 1, end).indexOf('\n') < 0) {
+                        String inner = text.substring(i + 1, end);
+                        int off = clean.length();
+                        clean.append(inner);
+                        ents.add(new TdApi.TextEntity(off, inner.length(), new TdApi.TextEntityTypeCode()));
+                        i = end + 1;
+                        continue;
+                    }
+                }
+                clean.append(text.charAt(i));
+                i++;
+            }
+            if (!ents.isEmpty()) {
+                return new TdApi.FormattedText(clean.toString(), ents.toArray(new TdApi.TextEntity[0]));
+            }
+        } catch (Exception ignored) {}
+        return new TdApi.FormattedText(text, null);
+    }
+
     public void sendText(long chatId, long threadId, String text, long replyToId, String entitiesJson) throws Exception {
         TdApi.InputMessageReplyTo rep = replyToId > 0 ? new TdApi.InputMessageReplyToMessage(replyToId, null, 0, "") : null;
         TdApi.TextEntity[] ents = parseEntitiesJson(entitiesJson);
-        TdApi.InputMessageText content = new TdApi.InputMessageText(new TdApi.FormattedText(text, ents), null, false);
+        TdApi.FormattedText ft = (ents != null) ? new TdApi.FormattedText(text, ents) : parseBacktickMarkdown(text);
+        TdApi.InputMessageText content = new TdApi.InputMessageText(ft, null, false);
         callSync(new TdApi.SendMessage(chatId, makeTopic(threadId), rep, null, null, content), 8000);
     }
 
@@ -2703,6 +2911,12 @@ public class TdLibEngine implements Client.ResultHandler {
             return downloadTdFile(c.photo.small.id);
         }
         TdApi.User u = users.get(id);
+        if (u == null && id > 0) {
+            try {
+                u = (TdApi.User) callSync(new TdApi.GetUser(id), 1500);
+                if (u != null) users.put(u.id, u);
+            } catch (Exception ignored) {}
+        }
         if (u != null && u.profilePhoto != null && u.profilePhoto.small != null) {
             return downloadTdFile(u.profilePhoto.small.id);
         }

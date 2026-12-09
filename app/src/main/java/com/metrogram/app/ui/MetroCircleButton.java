@@ -138,24 +138,32 @@ public class MetroCircleButton extends View {
                 break;
             }
             case ATTACH: {
+                float s = r * 0.58f;
+                float x1 = cx - s * 0.54f;
+                float x2 = cx - s * 0.18f;
+                float x3 = cx + s * 0.18f;
+                float x4 = cx + s * 0.54f;
                 Path p = new Path();
-                p.moveTo(cx + d * 0.32f, cy - d * 0.55f);
-                p.lineTo(cx - d * 0.45f, cy + d * 0.22f);
-                p.arcTo(new RectF(cx - d * 0.65f, cy + d * 0.05f, cx - d * 0.05f, cy + d * 0.65f), 135, -180, false);
-                p.lineTo(cx + d * 0.52f, cy - d * 0.18f);
-                p.arcTo(new RectF(cx + d * 0.05f, cy - d * 0.65f, cx + d * 0.65f, cy - d * 0.05f), 45, -180, false);
-                p.lineTo(cx - d * 0.25f, cy + d * 0.18f);
+                p.moveTo(x2, cy - s * 0.35f);
+                p.lineTo(x2, cy + s * 0.38f);
+                p.arcTo(new RectF(x2, cy + s * 0.20f, x3, cy + s * 0.56f), 180, -180, false);
+                p.lineTo(x3, cy - s * 0.62f);
+                p.arcTo(new RectF(x1, cy - s * 0.98f, x3, cy - s * 0.26f), 0, -180, false);
+                p.lineTo(x1, cy + s * 0.44f);
+                p.arcTo(new RectF(x1, cy - s * 0.10f, x4, cy + s * 0.98f), 180, -180, false);
+                p.lineTo(x4, cy - s * 0.30f);
                 c.drawPath(p, strokePaint);
                 break;
             }
             case EMOJI: {
+                float s = r * 0.58f;
                 Paint dotP = new Paint(Paint.ANTI_ALIAS_FLAG);
                 dotP.setStyle(Paint.Style.FILL);
                 dotP.setColor(pressed ? 0xFFFFFFFF : fgColor);
-                c.drawCircle(cx - d * 0.32f, cy - d * 0.2f, d * 0.13f, dotP);
-                c.drawCircle(cx + d * 0.32f, cy - d * 0.2f, d * 0.13f, dotP);
-                RectF oval = new RectF(cx - d * 0.44f, cy - d * 0.12f, cx + d * 0.44f, cy + d * 0.52f);
-                c.drawArc(oval, 15, 150, false, strokePaint);
+                c.drawCircle(cx - s * 0.30f, cy - s * 0.24f, s * 0.135f, dotP);
+                c.drawCircle(cx + s * 0.30f, cy - s * 0.24f, s * 0.135f, dotP);
+                RectF oval = new RectF(cx - s * 0.50f, cy - s * 0.32f, cx + s * 0.50f, cy + s * 0.62f);
+                c.drawArc(oval, 20, 140, false, strokePaint);
                 break;
             }
             case ADD: {
@@ -320,22 +328,31 @@ public class MetroCircleButton extends View {
                 break;
             }
             case MIC: {
-                float mw = d * 0.28f;
-                float mh = d * 0.50f;
-                RectF micBody = new RectF(cx - mw, cy - mh - d * 0.12f, cx + mw, cy + d * 0.16f);
-                c.drawRoundRect(micBody, mw, mw, strokePaint);
-                RectF arc = new RectF(cx - d * 0.48f, cy - d * 0.25f, cx + d * 0.48f, cy + d * 0.42f);
-                c.drawArc(arc, 0, 180, false, strokePaint);
-                c.drawLine(cx, cy + d * 0.42f, cx, cy + d * 0.68f, strokePaint);
-                c.drawLine(cx - d * 0.28f, cy + d * 0.68f, cx + d * 0.28f, cy + d * 0.68f, strokePaint);
-                break;
-            }
-            case VIDEO_NOTE: {
-                c.drawCircle(cx, cy, d * 0.56f, strokePaint);
+                float s = r * 0.58f;
+                float mw = s * 0.24f;
                 Paint fp = new Paint(Paint.ANTI_ALIAS_FLAG);
                 fp.setStyle(Paint.Style.FILL);
                 fp.setColor(pressed ? 0xFFFFFFFF : fgColor);
-                c.drawCircle(cx, cy, d * 0.22f, fp);
+                RectF micBody = new RectF(cx - mw, cy - s * 0.88f, cx + mw, cy + s * 0.16f);
+                c.drawRoundRect(micBody, mw, mw, fp);
+                float uw = s * 0.48f;
+                RectF arc = new RectF(cx - uw, cy - s * 0.34f, cx + uw, cy + s * 0.44f);
+                c.drawArc(arc, 0, 180, false, strokePaint);
+                c.drawLine(cx, cy + s * 0.44f, cx, cy + s * 0.80f, strokePaint);
+                c.drawLine(cx - s * 0.34f, cy + s * 0.80f, cx + s * 0.34f, cy + s * 0.80f, strokePaint);
+                break;
+            }
+            case VIDEO_NOTE: {
+                float s = r * 0.58f;
+                RectF body = new RectF(cx - s * 0.72f, cy - s * 0.42f, cx + s * 0.18f, cy + s * 0.42f);
+                c.drawRoundRect(body, s * 0.12f, s * 0.12f, strokePaint);
+                Path lens = new Path();
+                lens.moveTo(cx + s * 0.18f, cy - s * 0.16f);
+                lens.lineTo(cx + s * 0.72f, cy - s * 0.40f);
+                lens.lineTo(cx + s * 0.72f, cy + s * 0.40f);
+                lens.lineTo(cx + s * 0.18f, cy + s * 0.16f);
+                lens.close();
+                c.drawPath(lens, strokePaint);
                 break;
             }
             case CAMERA: {

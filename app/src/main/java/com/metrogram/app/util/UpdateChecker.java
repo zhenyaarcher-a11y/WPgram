@@ -32,7 +32,97 @@ public class UpdateChecker {
         }
     }
 
+    private static int getCurrentVersionCode(Activity act) {
+        try {
+            PackageInfo pi = act.getPackageManager().getPackageInfo(act.getPackageName(), 0);
+            return pi.versionCode;
+        } catch (Exception e) {
+            return 1;
+        }
+    }
+
+    public static void openFDroidPage(Activity act) {
+        String pkg = act.getPackageName();
+        try {
+            act.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("fdroid.app://details?id=" + pkg)));
+            return;
+        } catch (Exception ignored) {}
+        try {
+            act.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://f-droid.org/packages/" + pkg + "/")));
+        } catch (Exception ex) {
+            Toast.makeText(act, Strings.isEn(act) ? "Could not open F-Droid" : "Не удалось открыть F-Droid", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private static void checkFDroid(final Activity act, final boolean manual) {
+        new Thread(() -> {
+            try {
+                URL url = new URL("https://f-droid.org/api/v1/packages/" + act.getPackageName());
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(10000);
+                conn.setRequestProperty("Accept", "application/json");
+                conn.setRequestProperty("User-Agent", "WPgram-Android");
+                int code = conn.getResponseCode();
+                if (code != 200) {
+                    conn.disconnect();
+                    if (manual) {
+                        act.runOnUiThread(() -> openFDroidPage(act));
+                    }
+                    return;
+                }
+                InputStream is = conn.getInputStream();
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+                is.close();
+                conn.disconnect();
+
+                JSONObject pkgJson = new JSONObject(bos.toString("UTF-8"));
+                int suggestedCode = pkgJson.optInt("suggestedVersionCode", 0);
+                int localCode = getCurrentVersionCode(act);
+                String remoteVer = "";
+                JSONArray pkgs = pkgJson.optJSONArray("packages");
+                if (pkgs != null && pkgs.length() > 0) {
+                    JSONObject first = pkgs.optJSONObject(0);
+                    if (first != null) remoteVer = first.optString("versionName", "");
+                }
+                final String localVer = getCurrentVersion(act);
+                boolean hasUpdate = suggestedCode > localCode || (!remoteVer.isEmpty() && compareVersions(remoteVer, localVer) > 0);
+                if (!hasUpdate) {
+                    if (manual) {
+                        act.runOnUiThread(() -> Toast.makeText(act,
+                            (Strings.isEn(act) ? "You are on the latest version: " : "У вас последняя версия: ") + localVer,
+                            Toast.LENGTH_SHORT).show());
+                    }
+                    return;
+                }
+                final String verLabel = remoteVer.isEmpty() ? ("#" + suggestedCode) : remoteVer;
+                act.runOnUiThread(() -> {
+                    if (act.isFinishing()) return;
+                    ThemeManager.alert(act)
+                        .setTitle(Strings.isEn(act) ? ("Update available " + verLabel) : ("Доступно обновление " + verLabel))
+                        .setMessage(Strings.isEn(act) ? "A new version of WPgram is available on F-Droid." : "Новая версия WPgram доступна в F-Droid.")
+                        .setPositiveButton(Strings.isEn(act) ? "Open F-Droid" : "Открыть F-Droid", (d, w) -> openFDroidPage(act))
+                        .setNegativeButton(Strings.isEn(act) ? "Later" : "Позже", null)
+                        .show();
+                });
+            } catch (Exception ex) {
+                if (manual) act.runOnUiThread(() -> openFDroidPage(act));
+            }
+        }).start();
+    }
+
     public static void check(final Activity act, final boolean manual) {
+        if (!com.metrogram.app.BuildConfig.SELF_UPDATE_ENABLED) {
+            if (!manual) {
+                if (autoCheckedThisSession) return;
+                autoCheckedThisSession = true;
+            }
+            checkFDroid(act, manual);
+            return;
+        }
         if (!manual) {
             if (autoCheckedThisSession) return;
             autoCheckedThisSession = true;
@@ -233,8 +323,8 @@ public class UpdateChecker {
     }
 
     private static int compareVersions(String remoteRaw, String localRaw) {
-        String r = remoteRaw.replaceAll("_.*$", "").replaceAll("^[^0-9]*", "");
-        String l = localRaw.replaceAll("_.*$", "").replaceAll("^[^0-9]*", "");
+        String r = remoteRaw.replaceAll("^[^0-9]*", "");
+        String l = localRaw.replaceAll("^[^0-9]*", "");
         if (r.isEmpty()) return 0;
         String[] rp = r.split("[^0-9]+");
         String[] lp = l.isEmpty() ? new String[]{"0"} : l.split("[^0-9]+");

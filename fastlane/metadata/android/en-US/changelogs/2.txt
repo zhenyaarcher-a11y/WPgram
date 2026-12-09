@@ -1,0 +1,4 @@
+- Android Share Sheet support (Send menu with Chats / Groups / Channels tabs)
+- Fixed multiple @mentions autocomplete in group chats
+- Redesigned attach, emoji, mic, and video note icons
+- Smoother EaseOutQuint animations and proper top bar / pinned bar z-order

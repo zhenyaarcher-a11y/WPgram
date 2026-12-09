@@ -1,0 +1,9 @@
+WPgram is an open-source, lightweight Telegram client for Android inspired by the classic Windows Phone 8 / Metro design language.
+
+Features:
+- Pivot navigation (Chats, Groups, Channels, Profile, Settings) with Turnstile 3D transitions
+- Powered by official TDLib
+- Polls, quizzes, rich text formatting, code blocks, replies, reactions, and media viewer
+- Tablet split-screen mode and multi-window support
+- Android Share Sheet integration
+- Customizable Metro accent colors and light/dark themes

@@ -79,6 +79,21 @@ public class JavaLocalServer {
             }
             OutputStream out = s.getOutputStream();
 
+            if ("POST".equalsIgnoreCase(method) && "/create_poll".equals(path) && contentLen > 0) {
+                byte[] body = new byte[contentLen];
+                int off = 0, n;
+                while (off < contentLen && (n = rawIn.read(body, off, contentLen - off)) > 0) off += n;
+                try {
+                    JSONObject req = new JSONObject(new String(body, "UTF-8"));
+                    long cid = parseLong(req.optString("cid"));
+                    long tid = parseLong(req.optString("thread_id", "0"));
+                    long rid = req.optLong("reply_to_id", 0L);
+                    sendJson(out, 200, td.createPoll(cid, tid, rid, req.toString()).toString());
+                } catch (Exception ex) {
+                    sendJson(out, 400, new JSONObject().put("ok", false).put("error", ex.getMessage()).toString());
+                }
+                return;
+            }
             if ("POST".equalsIgnoreCase(method) && "/send_local_album".equals(path) && contentLen > 0) {
                 byte[] body = new byte[contentLen];
                 int off = 0, n;
@@ -285,8 +300,9 @@ public class JavaLocalServer {
                 JSONObject res = td.clickInlineButton(parseLong(params.get("id")), parseLong(params.get("msg_id")), (int) parseLong(params.get("row")), (int) parseLong(params.get("col")));
                 sendJson(out, 200, res.toString());
             } else if ("/vote_poll".equals(path)) {
-                td.votePoll(parseLong(params.get("id")), parseLong(params.get("msg_id")), params.get("options"));
-                sendJson(out, 200, "{\"ok\":true}");
+                sendJson(out, 200, td.votePoll(parseLong(params.get("id")), parseLong(params.get("msg_id")), params.get("options")).toString());
+            } else if ("/add_poll_option".equals(path)) {
+                sendJson(out, 200, td.addPollOption(parseLong(params.get("id")), parseLong(params.get("msg_id")), params.get("text")).toString());
             } else if ("/get_poll_voters".equals(path)) {
                 sendJson(out, 200, td.getPollVoters(parseLong(params.get("id")), parseLong(params.get("msg_id"))).toString());
             } else if ("/photo".equals(path) || "/sticker".equals(path) || "/sticker_pack_thumb".equals(path) || "/video".equals(path) || "/audio".equals(path) || "/file".equals(path)) {
