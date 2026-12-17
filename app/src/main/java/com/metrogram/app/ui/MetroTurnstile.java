@@ -17,7 +17,7 @@ import java.util.List;
  * plus WP8 persistent ApplicationBar button transitions.
  */
 public final class MetroTurnstile {
-    private static final int MAX_ITEMS = 12;
+    private static final int MAX_ITEMS = 32;
 
     public static final Interpolator EASE_OUT_QUINT = new Interpolator() {
         @Override
@@ -91,7 +91,7 @@ public final class MetroTurnstile {
             v.setPivotX(0f);
             v.setPivotY(Math.max(1f, v.getHeight() * 0.5f));
             v.setCameraDistance(camDist);
-            long d = (long) i * 16L;
+            long d = Math.min(180L, (long) i * 14L);
             if (d > maxDelay) maxDelay = d;
             v.animate()
                 .rotationY(-80f)

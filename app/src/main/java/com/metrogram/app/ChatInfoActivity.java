@@ -23,6 +23,7 @@ import com.metrogram.app.ui.MetroCircleButton;
 import com.metrogram.app.ui.Win10DotsLoaderView;
 import com.metrogram.app.util.MetroAudioManager;
 import com.metrogram.app.util.Strings;
+import com.metrogram.app.util.NicknameFontHelper;
 import com.metrogram.app.util.ThemeManager;
 import com.metrogram.app.util.WpSoundHelper;
 import org.json.JSONArray;
@@ -30,7 +31,8 @@ import org.json.JSONObject;
 
 public class ChatInfoActivity extends SwipeBackActivity {
     private String cid, title, ctype;
-    private TextView titleTv, subTv, descTv;
+    private TextView titleTv, subTv, descTv, btnJoinInfo;
+    private boolean isMember = true;
     private LinearLayout renameBox, contentBox, tabsRow, bottomBar;
     private EditText renameInput;
     private ImageView avatarIv;
@@ -160,6 +162,19 @@ public class ChatInfoActivity extends SwipeBackActivity {
         dlp.topMargin = ThemeManager.dp(this, 10);
         body.addView(descTv, dlp);
 
+        btnJoinInfo = new TextView(this);
+        btnJoinInfo.setTextSize(ThemeManager.sp(this, 15));
+        btnJoinInfo.setTypeface(Typeface.DEFAULT_BOLD);
+        btnJoinInfo.setTextColor(0xFFFFFFFF);
+        btnJoinInfo.setGravity(Gravity.CENTER);
+        btnJoinInfo.setBackgroundColor(ThemeManager.getAccentColor(this));
+        btnJoinInfo.setPadding(ThemeManager.dp(this, 20), ThemeManager.dp(this, 10), ThemeManager.dp(this, 20), ThemeManager.dp(this, 10));
+        btnJoinInfo.setVisibility(View.GONE);
+        btnJoinInfo.setOnClickListener(v -> performJoinFromInfo());
+        LinearLayout.LayoutParams jlp = new LinearLayout.LayoutParams(-1, -2);
+        jlp.topMargin = ThemeManager.dp(this, 12);
+        body.addView(btnJoinInfo, jlp);
+
 
 
         // Вкладки: Участники, Медиа, Аудио, Файлы, Ссылки, Подарки
@@ -197,10 +212,42 @@ public class ChatInfoActivity extends SwipeBackActivity {
 
         updateTabStyles();
 
+        avatarIv.setImageBitmap(ThemeManager.makeInitialAvatarBitmap(this, cid, title, 72));
         if (!ThemeManager.isDemoMode(this) && !cid.startsWith("demo_")) ApiClient.loadImage(this, "/avatar?id=" + ApiClient.enc(cid), true, bmp -> {
             if (!isDead() && bmp != null) avatarIv.setImageBitmap(bmp);
         });
         loadChatInfo(0);
+    }
+
+    private void updateJoinInfoBtn() {
+        if (btnJoinInfo == null) return;
+        boolean canJoin = !isMember && ("group".equals(ctype) || "supergroup".equals(ctype) || "channel".equals(ctype));
+        if (canJoin) {
+            btnJoinInfo.setText("channel".equals(ctype) ? (Strings.isEn(this) ? "FOLLOW" : "ПОДПИСАТЬСЯ") : (Strings.isEn(this) ? "JOIN" : "ВСТУПИТЬ"));
+            btnJoinInfo.setBackgroundColor(ThemeManager.getAccentColor(this));
+            btnJoinInfo.setVisibility(View.VISIBLE);
+        } else {
+            btnJoinInfo.setVisibility(View.GONE);
+        }
+    }
+
+    private void performJoinFromInfo() {
+        if (btnJoinInfo == null || cid.isEmpty()) return;
+        btnJoinInfo.setEnabled(false);
+        btnJoinInfo.setText(Strings.isEn(this) ? "Joining..." : "Подключение...");
+        ApiClient.getJson(this, "/join_chat?id=" + ApiClient.enc(cid), (c, j, e) -> {
+            if (isDead()) return;
+            btnJoinInfo.setEnabled(true);
+            if (c == 200 && j != null && j.optBoolean("ok", false)) {
+                isMember = true;
+                updateJoinInfoBtn();
+                loadChatInfo(0);
+            } else {
+                updateJoinInfoBtn();
+                String err = j != null ? j.optString("error", "") : "";
+                Toast.makeText(this, !err.isEmpty() ? err : (Strings.isEn(this) ? "Failed to join" : "Не удалось вступить"), Toast.LENGTH_SHORT).show();
+            }
+        });
     }
 
     private boolean isDead() {
@@ -239,6 +286,9 @@ public class ChatInfoActivity extends SwipeBackActivity {
                 descTv.setText(j.optString("description", ""));
                 isMuted = j.optBoolean("muted", false);
                 updateMuteIcon();
+                if (j.has("type")) ctype = j.optString("type", ctype);
+                isMember = j.optBoolean("is_member", true);
+                updateJoinInfoBtn();
                 JSONArray mArr = j.optJSONArray("members");
                 if (mArr != null) cachedMembers = mArr;
                 long elapsed = android.os.SystemClock.uptimeMillis() - enterStartMs;
@@ -472,29 +522,11 @@ public class ChatInfoActivity extends SwipeBackActivity {
         if (rawUrl == null || rawUrl.trim().isEmpty()) return;
         String u = rawUrl.trim();
         if (!u.contains("://")) u = "https://" + u;
-        try {
-            Uri uri = Uri.parse(u);
-            String host = uri.getHost() != null ? uri.getHost().toLowerCase(java.util.Locale.US) : "";
-            if (("t.me".equals(host) || "telegram.me".equals(host)) && uri.getPathSegments() != null && !uri.getPathSegments().isEmpty()) {
-                String seg0 = uri.getPathSegments().get(0);
-                if (seg0 != null && !seg0.isEmpty() && !seg0.startsWith("+") && !"joinchat".equalsIgnoreCase(seg0) && !"c".equalsIgnoreCase(seg0)) {
-                    final String finalUrl = u;
-                    ApiClient.getJson(this, "/resolve_username?u=" + ApiClient.enc(seg0), (c, j, e) -> {
-                        if (c == 200 && j != null && !j.optString("cid", "").isEmpty()) {
-                            Intent it = new Intent(this, ChatActivity.class);
-                            it.putExtra("cid", j.optString("cid"));
-                            it.putExtra("title", j.optString("title", "Чат"));
-                            it.putExtra("type", j.optString("type", "private"));
-                            startActivity(it);
-                        } else {
-                            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(finalUrl))); } catch (Exception ignored) {}
-                        }
-                    });
-                    return;
-                }
-            }
-            startActivity(new Intent(Intent.ACTION_VIEW, uri));
-        } catch (Exception ignored) {}
+        if (com.metrogram.app.util.DeepLinkHelper.isTelegramLink(u)) {
+            com.metrogram.app.util.DeepLinkHelper.openTelegramLink(this, u, true);
+        } else {
+            com.metrogram.app.util.DeepLinkHelper.openInExternalBrowser(this, u);
+        }
     }
 
     private void saveFileToDownloads(java.io.File src, String fileName) {
@@ -608,13 +640,14 @@ public class ChatInfoActivity extends SwipeBackActivity {
         LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(sz, sz);
         alp.rightMargin = ThemeManager.dp(this, 10);
         r.addView(av, alp);
+        av.setImageBitmap(ThemeManager.makeInitialAvatarBitmap(this, uid, name, 36));
         if (uid != null && !uid.isEmpty()) {
             ApiClient.loadImage(this, "/avatar?id=" + ApiClient.enc(uid), true, bmp -> { if (!isDead() && bmp != null) av.setImageBitmap(bmp); });
         }
 
         LinearLayout txt = new LinearLayout(this);
         txt.setOrientation(LinearLayout.VERTICAL);
-        TextView nTv = new TextView(this); nTv.setText(name); nTv.setTextSize(15); nTv.setTextColor(ThemeManager.textColor(this));
+        TextView nTv = new TextView(this); nTv.setText(NicknameFontHelper.format(this, name)); nTv.setTextSize(15); nTv.setTextColor(ThemeManager.textColor(this));
         TextView rTv = new TextView(this); rTv.setText(role); rTv.setTextSize(12); rTv.setTextColor(ThemeManager.getAccentColor(this));
         txt.addView(nTv); txt.addView(rTv);
         r.addView(txt);

@@ -24,6 +24,7 @@ public class ApiClient {
     private static final String PREFS = "metrogram_net";
     private static final ExecutorService POOL = Executors.newFixedThreadPool(6);
     private static final ExecutorService IMG_POOL = Executors.newFixedThreadPool(6);
+    private static final ExecutorService EXT_IMG_POOL = Executors.newFixedThreadPool(8);
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     public interface JsonCallback {
@@ -179,7 +180,7 @@ public class ApiClient {
                 if (!ck.isEmpty()) conn.setRequestProperty("Cookie", ck);
                 DataOutputStream dos = new DataOutputStream(conn.getOutputStream());
                 dos.writeBytes("--" + boundary + "\r\n");
-                dos.writeBytes("Content-Disposition: form-data; name=\"" + fieldName + "\"; filename=\"" + filename + "\"\r\n\r\n");
+                dos.write(("Content-Disposition: form-data; name=\"" + fieldName + "\"; filename=\"" + filename + "\"\r\n\r\n").getBytes("UTF-8"));
                 dos.write(bytes);
                 dos.writeBytes("\r\n--" + boundary + "--\r\n");
                 dos.flush();
@@ -227,9 +228,11 @@ public class ApiClient {
                     URL url = new URL((pathAndQuery.startsWith("http://") || pathAndQuery.startsWith("https://")) ? pathAndQuery : (getServerUrl(ctx) + pathAndQuery));
                     HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                     conn.setConnectTimeout(10000);
-                    conn.setReadTimeout(60000);
-                    String ck = getCookie(ctx);
-                    if (!ck.isEmpty()) conn.setRequestProperty("Cookie", ck);
+                    conn.setReadTimeout(300000);
+                    if (!pathAndQuery.startsWith("http://") && !pathAndQuery.startsWith("https://")) {
+                        String ck = getCookie(ctx);
+                        if (!ck.isEmpty()) conn.setRequestProperty("Cookie", ck);
+                    }
                     int code = conn.getResponseCode();
                     String ctype = conn.getContentType();
                     long expectedLen = conn.getContentLength();
@@ -262,8 +265,9 @@ public class ApiClient {
     }
 
     public static void loadFullImage(final Context ctx, final String pathAndQuery, final boolean saveDisk, final ImageCallback cb) {
+        final boolean cacheOk = saveDisk && (!pathAndQuery.contains("file_id=td_") || pathAndQuery.contains("&u="));
         IMG_POOL.execute(() -> {
-            Bitmap bmp = saveDisk ? DiskCacheManager.get(ctx).getFullDisk(pathAndQuery) : null;
+            Bitmap bmp = cacheOk ? DiskCacheManager.get(ctx).getFullDisk(pathAndQuery) : null;
             if (bmp == null) {
                 try {
                     URL url = new URL((pathAndQuery.startsWith("http://") || pathAndQuery.startsWith("https://")) ? pathAndQuery : (getServerUrl(ctx) + pathAndQuery));
@@ -280,7 +284,7 @@ public class ApiClient {
                         while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
                         is.close();
                         byte[] raw = bos.toByteArray();
-                        if (saveDisk) DiskCacheManager.get(ctx).saveRawOnly(pathAndQuery, raw);
+                        if (cacheOk) DiskCacheManager.get(ctx).saveRawOnly(pathAndQuery, raw);
                         bmp = DiskCacheManager.decodeFullSampled(raw);
                     }
                     conn.disconnect();
@@ -300,35 +304,58 @@ public class ApiClient {
                 return;
             }
         }
-        IMG_POOL.execute(() -> {
+        final boolean isExt = pathAndQuery.startsWith("http://") || pathAndQuery.startsWith("https://");
+        (isExt ? EXT_IMG_POOL : IMG_POOL).execute(() -> {
             Bitmap bmp = cacheOk ? DiskCacheManager.get(ctx).getDisk(pathAndQuery) : null;
             if (bmp == null) {
-                try {
-                    URL url = new URL((pathAndQuery.startsWith("http://") || pathAndQuery.startsWith("https://")) ? pathAndQuery : (getServerUrl(ctx) + pathAndQuery));
-                    HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                    conn.setConnectTimeout(6000);
-                    conn.setReadTimeout(25000);
-                    String ck = getCookie(ctx);
-                    if (!ck.isEmpty()) conn.setRequestProperty("Cookie", ck);
-                    if (conn.getResponseCode() == 200) {
-                        InputStream is = conn.getInputStream();
-                        ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                        byte[] buf = new byte[4096];
-                        int n;
-                        while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
-                        is.close();
-                        byte[] raw = bos.toByteArray();
-                        int maxDim = (pathAndQuery.startsWith("/sticker_pack_thumb") || pathAndQuery.startsWith("/avatar")) ? 144 : (pathAndQuery.contains("thumb=1") ? 240 : 768);
-                        if (cacheOk) {
-                            DiskCacheManager.get(ctx).put(pathAndQuery, raw, maxDim);
-                            bmp = DiskCacheManager.get(ctx).getMem(pathAndQuery);
-                        }
-                        if (bmp == null) {
-                            bmp = DiskCacheManager.decodeSampled(raw, maxDim);
-                        }
+                String[] tryUrls = isExt && pathAndQuery.startsWith("https://cdn.jsdelivr.net/npm/emoji-datasource-apple@15.0.0/")
+                    ? new String[]{
+                        pathAndQuery,
+                        pathAndQuery.replace("https://cdn.jsdelivr.net/npm/emoji-datasource-apple@15.0.0/", "https://cdnjs.cloudflare.com/ajax/libs/emoji-datasource-apple/15.0.0/")
                     }
-                    conn.disconnect();
-                } catch (Throwable ignored) {}
+                    : new String[]{ isExt ? pathAndQuery : (getServerUrl(ctx) + pathAndQuery) };
+                for (String uStr : tryUrls) {
+                    if (bmp != null) break;
+                    try {
+                        URL url = new URL(uStr);
+                        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                        if (isExt && conn instanceof javax.net.ssl.HttpsURLConnection) {
+                            try {
+                                javax.net.ssl.SSLContext sc = javax.net.ssl.SSLContext.getInstance("TLSv1.2");
+                                sc.init(null, new javax.net.ssl.TrustManager[]{ new javax.net.ssl.X509TrustManager() {
+                                    @Override public void checkClientTrusted(java.security.cert.X509Certificate[] c, String a) {}
+                                    @Override public void checkServerTrusted(java.security.cert.X509Certificate[] c, String a) {}
+                                    @Override public java.security.cert.X509Certificate[] getAcceptedIssuers() { return new java.security.cert.X509Certificate[0]; }
+                                }}, new java.security.SecureRandom());
+                                ((javax.net.ssl.HttpsURLConnection) conn).setSSLSocketFactory(sc.getSocketFactory());
+                            } catch (Throwable ignored) {}
+                        }
+                        conn.setConnectTimeout(isExt ? 3500 : 6000);
+                        conn.setReadTimeout(isExt ? 5000 : 25000);
+                        if (!isExt) {
+                            String ck = getCookie(ctx);
+                            if (!ck.isEmpty()) conn.setRequestProperty("Cookie", ck);
+                        }
+                        if (conn.getResponseCode() == 200) {
+                            InputStream is = conn.getInputStream();
+                            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                            byte[] buf = new byte[4096];
+                            int n;
+                            while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+                            is.close();
+                            byte[] raw = bos.toByteArray();
+                            int maxDim = (isExt || pathAndQuery.startsWith("/sticker_pack_thumb") || pathAndQuery.startsWith("/avatar")) ? 144 : (pathAndQuery.contains("thumb=1") ? 240 : 768);
+                            if (cacheOk) {
+                                DiskCacheManager.get(ctx).put(pathAndQuery, raw, maxDim);
+                                bmp = DiskCacheManager.get(ctx).getMem(pathAndQuery);
+                            }
+                            if (bmp == null) {
+                                bmp = DiskCacheManager.decodeSampled(raw, maxDim);
+                            }
+                        }
+                        conn.disconnect();
+                    } catch (Throwable ignored) {}
+                }
             }
             final Bitmap res = bmp;
             MAIN.post(() -> { if (cb != null) cb.onBitmap(res); });

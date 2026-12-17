@@ -68,6 +68,7 @@ public class JavaLocalServer {
             }
             int contentLen = 0;
             String contentType = "";
+            String rangeHdr = null;
             for (String hl : hdrLines) {
                 int c = hl.indexOf(':');
                 if (c > 0) {
@@ -75,6 +76,7 @@ public class JavaLocalServer {
                     String v = hl.substring(c + 1).trim();
                     if ("content-length".equals(k)) try { contentLen = Integer.parseInt(v); } catch (Exception ignored) {}
                     if ("content-type".equals(k)) contentType = v;
+                    if ("range".equals(k)) rangeHdr = v;
                 }
             }
             OutputStream out = s.getOutputStream();
@@ -119,7 +121,7 @@ public class JavaLocalServer {
                 }
                 return;
             }
-            if ("POST".equalsIgnoreCase(method) && ("/batch_delete_chats".equals(path) || "/batch_pin_chats".equals(path) || "/batch_read_chats".equals(path)) && contentLen > 0) {
+            if ("POST".equalsIgnoreCase(method) && ("/batch_delete_chats".equals(path) || "/batch_pin_chats".equals(path) || "/batch_read_chats".equals(path) || "/batch_archive_chats".equals(path)) && contentLen > 0) {
                 byte[] body = new byte[contentLen];
                 int off = 0, n;
                 while (off < contentLen && (n = rawIn.read(body, off, contentLen - off)) > 0) off += n;
@@ -132,6 +134,7 @@ public class JavaLocalServer {
                             if (cid == 0) continue;
                             if ("/batch_delete_chats".equals(path)) td.deleteChat(cid);
                             else if ("/batch_pin_chats".equals(path)) td.togglePinChat(cid);
+                            else if ("/batch_archive_chats".equals(path)) td.toggleArchiveChat(cid, true);
                             else if ("/batch_read_chats".equals(path)) td.markChatAsRead(cid);
                         }
                     }
@@ -149,13 +152,24 @@ public class JavaLocalServer {
                     : ("/upload_file".equals(path) ? "file"
                     : ("/upload_voice".equals(path) ? "voice"
                     : ("/upload_video_note".equals(path) ? "video_note" : "photo")));
+                String origName = params.get("name");
+                if (origName == null || origName.trim().isEmpty()) {
+                    origName = extractMultipartFilename(body);
+                }
                 String ext = ("video".equals(kind) || "video_note".equals(kind)) ? ".mp4"
                     : ("voice".equals(kind) ? ".m4a"
                     : ("file".equals(kind) ? ".bin" : ".jpg"));
+                if ("file".equals(kind) && origName != null) {
+                    int dot = origName.lastIndexOf('.');
+                    if (dot > 0 && dot < origName.length() - 1) {
+                        String candExt = origName.substring(dot).replaceAll("[^a-zA-Z0-9.]", "");
+                        if (candExt.length() >= 2 && candExt.length() <= 12) ext = candExt;
+                    }
+                }
                 File tmp = File.createTempFile("up_", ext);
                 extractMultipartFile(body, contentType, tmp);
                 try {
-                    td.sendMedia(parseLong(params.get("id")), parseLong(params.get("thread_id")), tmp, kind, (int) parseLong(params.get("dur")), parseLong(params.get("reply_to_id")));
+                    td.sendMedia(parseLong(params.get("id")), parseLong(params.get("thread_id")), tmp, kind, (int) parseLong(params.get("dur")), parseLong(params.get("reply_to_id")), origName);
                     sendJson(out, 200, "{\"ok\":true}");
                 } catch (Exception ex) {
                     sendJson(out, 400, new JSONObject().put("error", ex.getMessage()).toString());
@@ -213,12 +227,22 @@ public class JavaLocalServer {
                 } catch (Exception ex) {
                     sendJson(out, 400, new JSONObject().put("error", ex.getMessage()).toString());
                 }
+            } else if ("/get_archive_chats".equals(path)) {
+                sendJson(out, 200, td.getArchiveJson().toString());
+            } else if ("/toggle_archive".equals(path)) {
+                td.toggleArchiveChat(parseLong(params.get("id")), "1".equals(params.get("archive")));
+                sendJson(out, 200, "{\"ok\":true}");
+            } else if ("/get_comment_thread".equals(path)) {
+                sendJson(out, 200, td.getCommentThread(parseLong(params.get("id")), parseLong(params.get("msg_id"))).toString());
+            } else if ("/chat_media".equals(path)) {
+                int lim = (int) parseLong(params.get("limit"));
+                sendJson(out, 200, td.getChatMediaPage(parseLong(params.get("id")), parseLong(params.get("from_msg_id")), lim > 0 ? lim : 50).toString());
             } else if ("/get_home_json".equals(path)) {
                 sendJson(out, 200, td.getHomeJson().toString());
             } else if ("/get_messages".equals(path)) {
                 long cid = parseLong(params.get("id"));
                 JSONObject res = new JSONObject();
-                res.put("messages", td.getMessages(cid, parseLong(params.get("thread_id")), 0, 30));
+                res.put("messages", td.getMessages(cid, parseLong(params.get("thread_id")), 0, 30, "1".equals(params.get("comment_thread"))));
                 res.put("typing", td.getChatStatusText(cid));
                 res.put("reply_keyboard", td.getReplyKeyboard(cid));
                 sendJson(out, 200, res.toString());
@@ -236,7 +260,7 @@ public class JavaLocalServer {
             } else if ("/fetch_more_history".equals(path)) {
                 long cid = parseLong(params.get("id"));
                 long beforeId = parseLong(params.get("before_id"));
-                sendJson(out, 200, td.getMessages(cid, parseLong(params.get("thread_id")), beforeId, 25).toString());
+                sendJson(out, 200, td.getMessages(cid, parseLong(params.get("thread_id")), beforeId, 25, "1".equals(params.get("comment_thread"))).toString());
             } else if ("/send".equals(path)) {
                 long cid = parseLong(params.get("id"));
                 long rep = parseLong(params.get("reply_to"));
@@ -254,6 +278,16 @@ public class JavaLocalServer {
                 sendJson(out, 200, td.getChatInfo(parseLong(params.get("id"))).toString());
             } else if ("/resolve_username".equals(path)) {
                 sendJson(out, 200, td.resolveUsername(params.get("u")).toString());
+            } else if ("/resolve_link".equals(path)) {
+                sendJson(out, 200, td.resolveLink(params.get("url")).toString());
+            } else if ("/join_invite_link".equals(path)) {
+                sendJson(out, 200, td.joinByInviteLink(params.get("url")).toString());
+            } else if ("/get_language_packs".equals(path)) {
+                sendJson(out, 200, td.getLanguagePacks().toString());
+            } else if ("/apply_language_pack".equals(path)) {
+                sendJson(out, 200, td.applyLanguagePack(params.get("id")).toString());
+            } else if ("/delete_language_pack".equals(path)) {
+                sendJson(out, 200, td.deleteLanguagePack(params.get("id")).toString());
             } else if ("/toggle_mute".equals(path)) {
                 td.toggleMute(parseLong(params.get("id")), "1".equals(params.get("mute")));
                 sendJson(out, 200, "{\"ok\":true}");
@@ -312,7 +346,7 @@ public class JavaLocalServer {
                     String expU = "/sticker_pack_thumb".equals(path) ? null : params.get("u");
                     File f = td.downloadTdFile(fid, expU);
                     String mime = "/video".equals(path) ? "video/mp4" : ("/audio".equals(path) ? "audio/ogg" : "image/jpeg");
-                    serveFile(out, f, mime);
+                    serveFile(out, f, mime, rangeHdr);
                 } else {
                     sendBytes(out, 404, "text/plain", new byte[0]);
                 }
@@ -321,6 +355,8 @@ public class JavaLocalServer {
             } else if ("/close_chat".equals(path)) {
                 td.closeChat(parseLong(params.get("id")));
                 sendJson(out, 200, "{\"ok\":true}");
+            } else if ("/join_chat".equals(path)) {
+                sendJson(out, 200, td.joinChat(parseLong(params.get("id"))).toString());
             } else if ("/read_mention".equals(path)) {
                 td.readMention(parseLong(params.get("id")), parseLong(params.get("msg_id")));
                 sendJson(out, 200, "{\"ok\":true}");
@@ -382,6 +418,26 @@ public class JavaLocalServer {
         } catch (Exception ignored) {}
     }
 
+    private static String extractMultipartFilename(byte[] body) {
+        try {
+            int hdrEnd = Math.min(body.length, 1024);
+            for (int i = 0; i < hdrEnd - 4; i++) {
+                if (body[i] == '\r' && body[i+1] == '\n' && body[i+2] == '\r' && body[i+3] == '\n') {
+                    hdrEnd = i;
+                    break;
+                }
+            }
+            String hdr = new String(body, 0, hdrEnd, "UTF-8");
+            int idx = hdr.indexOf("filename=\"");
+            if (idx >= 0) {
+                int s = idx + 10;
+                int e = hdr.indexOf('"', s);
+                if (e > s) return hdr.substring(s, e);
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
     private static void extractMultipartFile(byte[] body, String contentType, File outFile) throws IOException {
         int start = 0, end = body.length;
         int bIdx = contentType.indexOf("boundary=");
@@ -429,17 +485,54 @@ public class JavaLocalServer {
     }
 
     private static void serveFile(OutputStream out, File f, String mime) throws IOException {
+        serveFile(out, f, mime, null);
+    }
+
+    private static void serveFile(OutputStream out, File f, String mime, String rangeHdr) throws IOException {
         if (f == null || !f.exists()) {
             sendBytes(out, 404, "text/plain", new byte[0]);
             return;
         }
         long len = f.length();
-        String hdr = "HTTP/1.1 200 OK\r\nContent-Type: " + mime + "\r\nContent-Length: " + len + "\r\nConnection: close\r\n\r\n";
+        long start = 0;
+        long end = len - 1;
+        boolean isRange = false;
+        if (rangeHdr != null && rangeHdr.startsWith("bytes=") && len > 0) {
+            try {
+                String spec = rangeHdr.substring(6).trim();
+                int comma = spec.indexOf(',');
+                if (comma >= 0) spec = spec.substring(0, comma).trim();
+                int dash = spec.indexOf('-');
+                if (dash >= 0) {
+                    String sPart = spec.substring(0, dash).trim();
+                    String ePart = spec.substring(dash + 1).trim();
+                    if (!sPart.isEmpty()) {
+                        start = Long.parseLong(sPart);
+                        if (!ePart.isEmpty()) end = Math.min(len - 1, Long.parseLong(ePart));
+                    } else if (!ePart.isEmpty()) {
+                        long suf = Long.parseLong(ePart);
+                        start = Math.max(0, len - suf);
+                    }
+                    if (start >= 0 && start <= end && start < len) isRange = true;
+                }
+            } catch (Exception ignored) {}
+        }
+        long contentLen = isRange ? (end - start + 1) : len;
+        String hdr = isRange
+            ? ("HTTP/1.1 206 Partial Content\r\nContent-Type: " + mime + "\r\nAccept-Ranges: bytes\r\nContent-Range: bytes " + start + "-" + end + "/" + len + "\r\nContent-Length: " + contentLen + "\r\nConnection: close\r\n\r\n")
+            : ("HTTP/1.1 200 OK\r\nContent-Type: " + mime + "\r\nAccept-Ranges: bytes\r\nContent-Length: " + len + "\r\nConnection: close\r\n\r\n");
         out.write(hdr.getBytes("UTF-8"));
-        try (FileInputStream fis = new FileInputStream(f)) {
+        try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(f, "r")) {
+            if (start > 0) raf.seek(start);
             byte[] buf = new byte[16384];
-            int n;
-            while ((n = fis.read(buf)) > 0) out.write(buf, 0, n);
+            long rem = contentLen;
+            while (rem > 0) {
+                int toRead = (int) Math.min(buf.length, rem);
+                int n = raf.read(buf, 0, toRead);
+                if (n <= 0) break;
+                out.write(buf, 0, n);
+                rem -= n;
+            }
         }
         out.flush();
     }

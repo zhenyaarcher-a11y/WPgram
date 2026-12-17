@@ -33,20 +33,42 @@ public class DiskCacheManager {
         return instance;
     }
 
-    private String hashKey(String key) {
+    public static String canonicalKey(String key) {
+        if (key == null || key.isEmpty()) return null;
+        if (key.contains("file_id=td_") || key.contains("id=td_")) {
+            int uIdx = key.indexOf("&u=");
+            if (uIdx < 0) return null;
+            int valStart = uIdx + 3;
+            int amp = key.indexOf('&', valStart);
+            String uVal = (amp >= 0) ? key.substring(valStart, amp) : key.substring(valStart);
+            if (uVal.isEmpty()) return null;
+            String kindTag;
+            if (key.startsWith("tgs_frame_")) kindTag = ":tgs";
+            else if (key.startsWith("/avatar")) kindTag = ":av";
+            else if (key.startsWith("/sticker_pack_thumb")) kindTag = ":spt";
+            else if (key.startsWith("/sticker")) kindTag = ":st";
+            else if (key.startsWith("/photo")) kindTag = key.contains("thumb=1") ? ":ph_th" : ":ph";
+            else kindTag = key.contains("thumb=1") ? ":th" : ":other";
+            return "v5:u:" + uVal + kindTag;
+        }
+        return "v5:" + key;
+    }
+
+    private String hashKey(String cKey) {
         try {
             MessageDigest md = MessageDigest.getInstance("MD5");
-            byte[] b = md.digest(("v3:" + key).getBytes("UTF-8"));
+            byte[] b = md.digest(cKey.getBytes("UTF-8"));
             StringBuilder sb = new StringBuilder();
             for (byte x : b) sb.append(String.format("%02x", x & 0xff));
             return sb.toString();
         } catch (Exception e) {
-            return String.valueOf(key.hashCode());
+            return String.valueOf(cKey.hashCode());
         }
     }
 
     public Bitmap getMem(String key) {
-        return key == null ? null : memCache.get(key);
+        String ck = canonicalKey(key);
+        return ck == null ? null : memCache.get(ck);
     }
 
     public static Bitmap decodeFullSampled(byte[] data) {
@@ -74,8 +96,9 @@ public class DiskCacheManager {
     }
 
     public Bitmap getFullDisk(String key) {
-        if (key == null) return null;
-        File f = new File(cacheDir, hashKey(key));
+        String ck = canonicalKey(key);
+        if (ck == null) return null;
+        File f = new File(cacheDir, hashKey(ck));
         if (!f.exists()) return null;
         try {
             f.setLastModified(System.currentTimeMillis());
@@ -101,8 +124,9 @@ public class DiskCacheManager {
     }
 
     public void saveRawOnly(String key, byte[] data) {
-        if (key == null || data == null || data.length == 0) return;
-        File f = new File(cacheDir, hashKey(key));
+        String ck = canonicalKey(key);
+        if (ck == null || data == null || data.length == 0) return;
+        File f = new File(cacheDir, hashKey(ck));
         try (FileOutputStream fos = new FileOutputStream(f)) {
             fos.write(data);
         } catch (Exception ignored) {}
@@ -128,10 +152,11 @@ public class DiskCacheManager {
     }
 
     public Bitmap getDisk(String key) {
-        if (key == null) return null;
-        Bitmap m = memCache.get(key);
+        String ck = canonicalKey(key);
+        if (ck == null) return null;
+        Bitmap m = memCache.get(ck);
         if (m != null) return m;
-        File f = new File(cacheDir, hashKey(key));
+        File f = new File(cacheDir, hashKey(ck));
         if (!f.exists()) return null;
         try {
             f.setLastModified(System.currentTimeMillis());
@@ -146,7 +171,7 @@ public class DiskCacheManager {
             o.inSampleSize = sample;
             o.inPreferredConfig = Bitmap.Config.RGB_565;
             Bitmap bmp = BitmapFactory.decodeFile(f.getAbsolutePath(), o);
-            if (bmp != null) memCache.put(key, bmp);
+            if (bmp != null) memCache.put(ck, bmp);
             return bmp;
         } catch (Throwable t) {
             return null;
@@ -154,7 +179,8 @@ public class DiskCacheManager {
     }
 
     public void putMem(String key, Bitmap bmp) {
-        if (key != null && bmp != null) memCache.put(key, bmp);
+        String ck = canonicalKey(key);
+        if (ck != null && bmp != null) memCache.put(ck, bmp);
     }
 
     public void put(String key, byte[] data) {
@@ -162,13 +188,14 @@ public class DiskCacheManager {
     }
 
     public void put(String key, byte[] data, int maxDim) {
-        if (key == null || data == null || data.length == 0) return;
-        File f = new File(cacheDir, hashKey(key));
+        String ck = canonicalKey(key);
+        if (ck == null || data == null || data.length == 0) return;
+        File f = new File(cacheDir, hashKey(ck));
         try (FileOutputStream fos = new FileOutputStream(f)) {
             fos.write(data);
         } catch (Exception ignored) {}
         Bitmap bmp = decodeSampled(data, maxDim);
-        if (bmp != null) memCache.put(key, bmp);
+        if (bmp != null) memCache.put(ck, bmp);
         enforceLimitAsync();
     }
 

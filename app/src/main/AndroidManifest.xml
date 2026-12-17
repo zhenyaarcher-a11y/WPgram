@@ -60,7 +60,30 @@
         </activity>
         <activity android:name=".WelcomeLangActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" />
         <activity android:name=".AuthActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".MainActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" />
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="tg" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+                <data android:host="t.me" />
+                <data android:host="www.t.me" />
+                <data android:host="telegram.me" />
+                <data android:host="www.telegram.me" />
+                <data android:host="telegram.dog" />
+            </intent-filter>
+        </activity>
         <activity android:name=".ChatActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" android:windowSoftInputMode="stateAlwaysHidden|adjustResize" />
         <activity android:name=".MediaViewerActivity" />
         <activity android:name=".GalleryPickerActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" android:windowSoftInputMode="adjustResize" />
@@ -69,6 +92,7 @@
         <activity android:name=".NotificationsActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" />
         <activity android:name=".ChatSettingsActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" />
         <activity android:name=".ThemeActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" />
+        <activity android:name=".LanguageActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" />
         <activity android:name=".StorageActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" />
         <activity android:name=".EditProfileActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".CreateChatActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" android:windowSoftInputMode="adjustResize" />
@@ -97,6 +121,7 @@
         </activity>
         <activity android:name=".AudioPlayerActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" />
         <activity android:name=".ReportBugActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".ArchiveActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" />
         <activity android:name=".DateJumpActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" />
             <receiver android:name=".NotificationActionReceiver" android:exported="false" />
         <service android:name=".MetrogramNotifyService" android:exported="false" android:stopWithTask="false" android:foregroundServiceType="dataSync" />

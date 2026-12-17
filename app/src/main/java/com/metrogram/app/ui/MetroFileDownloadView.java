@@ -8,6 +8,8 @@ import android.graphics.Typeface;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import com.metrogram.app.net.ApiClient;
@@ -27,8 +29,11 @@ public class MetroFileDownloadView extends LinearLayout {
     private final String fileUrl;
     private final String fileName;
     private final long totalBytes;
+    private final FrameLayout leftBox;
+    private final ImageView thumbIv;
     private final MetroFileCircle btnCircle;
     private final Win10DotsLoaderView loadingRing;
+    private final String extTag;
     private final TextView titleTv;
     private final TextView statusTv;
     private final OnSavedListener savedListener;
@@ -47,12 +52,29 @@ public class MetroFileDownloadView extends LinearLayout {
         setGravity(Gravity.CENTER_VERTICAL);
         setPadding(0, ThemeManager.dp(ctx, 4), 0, ThemeManager.dp(ctx, 4));
 
+        String eTag = "";
+        int dotIdx = this.fileName.lastIndexOf('.');
+        if (dotIdx > 0 && dotIdx < this.fileName.length() - 1) {
+            String rawExt = this.fileName.substring(dotIdx + 1).trim();
+            if (rawExt.length() <= 6) eTag = rawExt.toUpperCase(java.util.Locale.US);
+        }
+        this.extTag = eTag;
+
         int fg = isOut ? 0xFFFFFFFF : ThemeManager.textColor(ctx);
-        int bSz = ThemeManager.dp(ctx, 36);
-        btnCircle = new MetroFileCircle(ctx, fg);
+        int bSz = ThemeManager.dp(ctx, 38);
+        leftBox = new FrameLayout(ctx);
         LayoutParams blp = new LayoutParams(bSz, bSz);
         blp.rightMargin = ThemeManager.dp(ctx, 10);
-        addView(btnCircle, blp);
+
+        thumbIv = new ImageView(ctx);
+        thumbIv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        thumbIv.setVisibility(View.GONE);
+        leftBox.addView(thumbIv, new FrameLayout.LayoutParams(-1, -1));
+
+        btnCircle = new MetroFileCircle(ctx, fg);
+        int cSz = ThemeManager.dp(ctx, 36);
+        leftBox.addView(btnCircle, new FrameLayout.LayoutParams(cSz, cSz, Gravity.CENTER));
+        addView(leftBox, blp);
 
         LinearLayout meta = new LinearLayout(ctx);
         meta.setOrientation(VERTICAL);
@@ -61,7 +83,7 @@ public class MetroFileDownloadView extends LinearLayout {
         titleTv.setText(this.fileName);
         titleTv.setTextSize(13.5f);
         titleTv.setTypeface(Typeface.DEFAULT_BOLD);
-        titleTv.setSingleLine(true);
+        titleTv.setMaxLines(2);
         titleTv.setEllipsize(TextUtils.TruncateAt.END);
         titleTv.setTextColor(fg);
         meta.addView(titleTv);
@@ -87,8 +109,45 @@ public class MetroFileDownloadView extends LinearLayout {
         statusRow.addView(statusTv);
 
         meta.addView(statusRow, srlp);
-        addView(meta, new LayoutParams(ThemeManager.dp(ctx, 175), -2));
+        addView(meta, new LayoutParams(ThemeManager.dp(ctx, 185), -2));
         setOnClickListener(v -> onToggleClick());
+    }
+
+    public void setThumbnail(final String thumbUrl, final String miniThumbB64) {
+        boolean hasUrl = (thumbUrl != null && !thumbUrl.isEmpty());
+        boolean hasMini = (miniThumbB64 != null && !miniThumbB64.isEmpty());
+        if (!hasUrl && !hasMini) return;
+
+        int boxSz = ThemeManager.dp(getContext(), 56);
+        LayoutParams lp = (LayoutParams) leftBox.getLayoutParams();
+        lp.width = boxSz;
+        lp.height = boxSz;
+        leftBox.setLayoutParams(lp);
+        leftBox.setBackgroundColor(0x28000000);
+        thumbIv.setVisibility(View.VISIBLE);
+
+        int cSz = ThemeManager.dp(getContext(), 32);
+        FrameLayout.LayoutParams clp = (FrameLayout.LayoutParams) btnCircle.getLayoutParams();
+        clp.width = cSz;
+        clp.height = cSz;
+        btnCircle.setLayoutParams(clp);
+        btnCircle.setOverlayStyle(true);
+
+        if (hasMini) {
+            try {
+                byte[] mt = android.util.Base64.decode(miniThumbB64, android.util.Base64.DEFAULT);
+                android.graphics.Bitmap mb = android.graphics.BitmapFactory.decodeByteArray(mt, 0, mt.length);
+                if (mb != null) thumbIv.setImageBitmap(mb);
+            } catch (Exception ignored) {}
+        }
+        if (hasUrl) {
+            thumbIv.setTag(thumbUrl);
+            ApiClient.loadImage(getContext(), thumbUrl, true, bmp -> {
+                if (bmp != null && thumbUrl.equals(thumbIv.getTag())) {
+                    thumbIv.setImageBitmap(bmp);
+                }
+            });
+        }
     }
 
     private void onToggleClick() {
@@ -122,7 +181,7 @@ public class MetroFileDownloadView extends LinearLayout {
                 URL url = new URL(ApiClient.getServerUrl(ctx) + fileUrl);
                 conn = (HttpURLConnection) url.openConnection();
                 conn.setConnectTimeout(10000);
-                conn.setReadTimeout(60000);
+                conn.setReadTimeout(300000);
                 int code = conn.getResponseCode();
                 long cLen = conn.getContentLength();
                 final long effTotal = cLen > 0 ? cLen : totalBytes;
@@ -151,7 +210,7 @@ public class MetroFileDownloadView extends LinearLayout {
                     fos.flush();
                     fos.close();
                     is.close();
-                    if (!cancelled && dl > 0) {
+                    if (!cancelled && dl > 0 && (effTotal <= 0 || dl >= effTotal)) {
                         final File resFile = outFile;
                         final long finSz = effTotal > 0 ? effTotal : dl;
                         post(() -> {
@@ -182,11 +241,16 @@ public class MetroFileDownloadView extends LinearLayout {
     }
 
     private String formatSize(long bytes) {
-        if (bytes <= 0) return (Strings.isEn(getContext()) ? "File" : "Файл");
-        if (bytes < 1024L * 1024L) {
-            return Math.max(1, Math.round(bytes / 1024.0)) + (Strings.isEn(getContext()) ? " KB" : " КБ");
+        String s;
+        if (bytes <= 0) {
+            s = (Strings.isEn(getContext()) ? "File" : "Файл");
+        } else if (bytes < 1024L * 1024L) {
+            s = Math.max(1, Math.round(bytes / 1024.0)) + (Strings.isEn(getContext()) ? " KB" : " КБ");
+        } else {
+            s = String.format(java.util.Locale.US, (Strings.isEn(getContext()) ? "%.1f MB" : "%.1f МБ"), bytes / (1024.0 * 1024.0));
         }
-        return String.format(java.util.Locale.US, (Strings.isEn(getContext()) ? "%.1f MB" : "%.1f МБ"), bytes / (1024.0 * 1024.0));
+        if (extTag != null && !extTag.isEmpty()) return s + " " + extTag;
+        return s;
     }
 
     private String formatProgress(long dl, long tot) {
@@ -202,6 +266,8 @@ public class MetroFileDownloadView extends LinearLayout {
     private static class MetroFileCircle extends View {
         private final Paint ringP = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint iconP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint bgP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private boolean overlayStyle = false;
         private int state = 0; // 0=download, 1=cancel, 2=done
 
         MetroFileCircle(Context ctx, int color) {
@@ -214,6 +280,17 @@ public class MetroFileDownloadView extends LinearLayout {
             iconP.setStrokeJoin(Paint.Join.ROUND);
             iconP.setStrokeWidth(ThemeManager.dp(ctx, 2));
             iconP.setColor(color);
+            bgP.setStyle(Paint.Style.FILL);
+            bgP.setColor(0x99000000);
+        }
+
+        void setOverlayStyle(boolean overlay) {
+            this.overlayStyle = overlay;
+            if (overlay) {
+                ringP.setColor(0xFFFFFFFF);
+                iconP.setColor(0xFFFFFFFF);
+            }
+            invalidate();
         }
 
         void setState(int st) {
@@ -229,6 +306,7 @@ public class MetroFileDownloadView extends LinearLayout {
             float cx = getWidth() / 2f;
             float cy = getHeight() / 2f;
             float r = Math.min(cx, cy) - ThemeManager.dp(getContext(), 2);
+            if (overlayStyle) c.drawCircle(cx, cy, r, bgP);
             c.drawCircle(cx, cy, r, ringP);
 
             float d = r * 0.42f;

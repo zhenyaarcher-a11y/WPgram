@@ -83,13 +83,15 @@ public class MetrogramNotifyService extends Service {
             if (!useSys) ch.setSound(null, null);
             nm.createNotificationChannel(ch);
         }
+        Intent mainIt = new Intent(this, MainActivity.class);
+        mainIt.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         Intent it = new Intent(this, ChatActivity.class);
         it.putExtra("cid", cid);
         it.putExtra("title", title);
         it.putExtra("type", type);
-        it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        it.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
         int flags = Build.VERSION.SDK_INT >= 23 ? (PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE) : PendingIntent.FLAG_UPDATE_CURRENT;
-        PendingIntent pi = PendingIntent.getActivity(this, cid.hashCode(), it, flags);
+        PendingIntent pi = PendingIntent.getActivities(this, cid.hashCode(), new Intent[]{ mainIt, it }, flags);
 
         Notification.Action replyAction;
         if (Build.VERSION.SDK_INT >= 24) {

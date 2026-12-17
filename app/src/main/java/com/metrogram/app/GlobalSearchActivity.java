@@ -13,6 +13,7 @@ import android.widget.TextView;
 import com.metrogram.app.net.ApiClient;
 import com.metrogram.app.ui.MetroCircleButton;
 import com.metrogram.app.util.Strings;
+import com.metrogram.app.util.NicknameFontHelper;
 import com.metrogram.app.util.ThemeManager;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -114,7 +115,7 @@ public class GlobalSearchActivity extends SwipeBackActivity {
             row.addView(avBox, new LinearLayout.LayoutParams(avSz, avSz));
 
             TextView titleTv = new TextView(this);
-            titleTv.setText(ct);
+            titleTv.setText(NicknameFontHelper.format(this, ct));
             titleTv.setTextSize(18);
             titleTv.setTextColor(ThemeManager.textColor(this));
             titleTv.setSingleLine(true);

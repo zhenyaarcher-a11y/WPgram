@@ -31,6 +31,11 @@ public class TdLibEngine implements Client.ResultHandler {
     public interface ChatReadListener { void onChatRead(long chatId); }
     private ChatReadListener readListener;
     public void setReadListener(ChatReadListener l) { this.readListener = l; }
+    public volatile String connectionStateName = "connecting";
+    public interface ConnectionStateListener { void onConnectionStateChanged(String stateName); }
+    private final CopyOnWriteArrayList<ConnectionStateListener> connListeners = new CopyOnWriteArrayList<>();
+    public void addConnectionListener(ConnectionStateListener l) { if (l != null && !connListeners.contains(l)) connListeners.add(l); }
+    public void removeConnectionListener(ConnectionStateListener l) { if (l != null) connListeners.remove(l); }
 
     private final Map<Long, TdApi.Chat> chats = new ConcurrentHashMap<>();
     private final Map<Long, TdApi.User> users = new ConcurrentHashMap<>();
@@ -54,6 +59,28 @@ public class TdLibEngine implements Client.ResultHandler {
         return instance;
     }
 
+    public static synchronized TdLibEngine getIfCreated() {
+        return instance;
+    }
+
+    public String getConnectionStatusText(boolean upper) {
+        String s = "";
+        if ("waiting_network".equals(connectionStateName)) {
+            s = com.metrogram.app.util.Strings.getLive("waiting_network");
+            if ("waiting_network".equals(s)) s = isEnglish ? "waiting for network..." : "ожидание сети...";
+        } else if ("connecting_proxy".equals(connectionStateName)) {
+            s = isEnglish ? "connecting to proxy..." : "подключение к прокси...";
+        } else if ("connecting".equals(connectionStateName)) {
+            s = com.metrogram.app.util.Strings.getLive("connecting");
+            if ("connecting".equals(s)) s = isEnglish ? "connecting..." : "соединение...";
+        } else if ("updating".equals(connectionStateName)) {
+            s = com.metrogram.app.util.Strings.getLive("updating");
+            if ("updating".equals(s)) s = isEnglish ? "updating..." : "обновление...";
+        }
+        if (s.isEmpty()) return "";
+        return upper ? s.toUpperCase(Locale.getDefault()) : s;
+    }
+
     private TdLibEngine(File filesDir) {
         this.baseDir = new File(filesDir, "tdlib");
         if (!this.baseDir.exists()) this.baseDir.mkdirs();
@@ -70,6 +97,18 @@ public class TdLibEngine implements Client.ResultHandler {
             case TdApi.UpdateAuthorizationState.CONSTRUCTOR: {
                 TdApi.AuthorizationState st = ((TdApi.UpdateAuthorizationState) obj).authorizationState;
                 handleAuthState(st);
+                break;
+            }
+            case TdApi.UpdateConnectionState.CONSTRUCTOR: {
+                TdApi.ConnectionState cs = ((TdApi.UpdateConnectionState) obj).state;
+                if (cs instanceof TdApi.ConnectionStateWaitingForNetwork) connectionStateName = "waiting_network";
+                else if (cs instanceof TdApi.ConnectionStateConnectingToProxy) connectionStateName = "connecting_proxy";
+                else if (cs instanceof TdApi.ConnectionStateConnecting) connectionStateName = "connecting";
+                else if (cs instanceof TdApi.ConnectionStateUpdating) connectionStateName = "updating";
+                else if (cs instanceof TdApi.ConnectionStateReady) connectionStateName = "ready";
+                for (ConnectionStateListener l : connListeners) {
+                    try { l.onConnectionStateChanged(connectionStateName); } catch (Exception ignored) {}
+                }
                 break;
             }
             case TdApi.UpdateNewChat.CONSTRUCTOR: {
@@ -207,6 +246,7 @@ public class TdLibEngine implements Client.ResultHandler {
                     chatActionTime.remove(nm.chatId);
                     if (!nm.isOutgoing && notifyListener != null) {
                         TdApi.Chat ch = chats.get(nm.chatId);
+                        if (!isChatMember(ch)) break;
                         String title = ch != null ? ch.title : "WPgram";
                         ensureScopeSettings();
                         boolean muted = isChatMuted(ch);
@@ -468,6 +508,207 @@ public class TdLibEngine implements Client.ResultHandler {
         return null;
     }
 
+    private static TdApi.ChatPosition getArchivePos(TdApi.Chat c) {
+        if (c == null || c.positions == null) return null;
+        for (TdApi.ChatPosition p : c.positions) {
+            if (p != null && p.list instanceof TdApi.ChatListArchive) return p;
+        }
+        return null;
+    }
+
+    public JSONObject getArchiveJson() {
+        JSONArray arr = new JSONArray();
+        try {
+            callSync(new TdApi.LoadChats(new TdApi.ChatListArchive(), 60), 2500);
+        } catch (Exception ignored) {}
+        List<TdApi.Chat> list = new ArrayList<>(chats.values());
+        Collections.sort(list, (a, b) -> {
+            TdApi.ChatPosition pa = getArchivePos(a);
+            TdApi.ChatPosition pb = getArchivePos(b);
+            boolean pinA = pa != null && pa.isPinned;
+            boolean pinB = pb != null && pb.isPinned;
+            if (pinA != pinB) return pinA ? -1 : 1;
+            long oa = pa != null ? pa.order : 0;
+            long ob = pb != null ? pb.order : 0;
+            if (oa != ob) return Long.compare(ob, oa);
+            long ta = a.lastMessage != null ? a.lastMessage.date : 0;
+            long tb = b.lastMessage != null ? b.lastMessage.date : 0;
+            return Long.compare(tb, ta);
+        });
+        for (TdApi.Chat c : list) {
+            try {
+                TdApi.ChatPosition ap = getArchivePos(c);
+                if (ap == null || ap.order == 0) continue;
+                String ctype = "private";
+                if (c.type instanceof TdApi.ChatTypeBasicGroup) ctype = "group";
+                else if (c.type instanceof TdApi.ChatTypeSupergroup) {
+                    TdApi.ChatTypeSupergroup st = (TdApi.ChatTypeSupergroup) c.type;
+                    ctype = st.isChannel ? "channel" : "group";
+                }
+                JSONObject o = new JSONObject();
+                o.put("cid", String.valueOf(c.id));
+                o.put("title", c.title != null ? c.title : (isEnglish ? "Chat" : "Чат"));
+                o.put("preview", extractHomePreview(c.lastMessage != null ? c.lastMessage.content : null));
+                o.put("type", ctype);
+                o.put("unread_count", c.unreadCount);
+                o.put("mentions_count", c.unreadMentionCount);
+                o.put("pinned", ap.isPinned);
+                arr.put(o);
+            } catch (Exception ignored) {}
+        }
+        JSONObject root = new JSONObject();
+        try { root.put("chats", arr); } catch (Exception ignored) {}
+        return root;
+    }
+
+    public void toggleArchiveChat(long chatId, boolean archive) {
+        try {
+            callSync(new TdApi.AddChatToList(chatId, archive ? new TdApi.ChatListArchive() : new TdApi.ChatListMain()), 5000);
+        } catch (Exception ignored) {}
+    }
+
+    private final Map<Long, Boolean> channelDiscussionCache = new ConcurrentHashMap<>();
+    private final Set<String> commentThreadKeys = ConcurrentHashMap.newKeySet();
+    private final Map<String, TdApi.Message[]> commentRootCache = new ConcurrentHashMap<>();
+
+    private boolean isChannelChat(long chatId) {
+        TdApi.Chat ch = chats.get(chatId);
+        return ch != null && ch.type instanceof TdApi.ChatTypeSupergroup && ((TdApi.ChatTypeSupergroup) ch.type).isChannel;
+    }
+
+    private boolean hasChannelDiscussion(long chatId) {
+        Boolean cached = channelDiscussionCache.get(chatId);
+        if (cached != null) return cached;
+        TdApi.Chat ch = chats.get(chatId);
+        if (ch != null && ch.type instanceof TdApi.ChatTypeSupergroup && ((TdApi.ChatTypeSupergroup) ch.type).isChannel) {
+            long sgId = ((TdApi.ChatTypeSupergroup) ch.type).supergroupId;
+            try {
+                TdApi.SupergroupFullInfo sfi = (TdApi.SupergroupFullInfo) callSync(new TdApi.GetSupergroupFullInfo(sgId), 1500);
+                boolean has = sfi != null && sfi.linkedChatId != 0;
+                channelDiscussionCache.put(chatId, has);
+                return has;
+            } catch (Exception ignored) {}
+        }
+        return false;
+    }
+
+    private boolean isForumChat(long chatId) {
+        TdApi.Chat ch = chats.get(chatId);
+        if (ch == null) {
+            try { ch = (TdApi.Chat) callSync(new TdApi.GetChat(chatId), 1500); if (ch != null) chats.put(ch.id, ch); } catch (Exception ignored) {}
+        }
+        if (ch != null && ch.type instanceof TdApi.ChatTypeSupergroup) {
+            long sgId = ((TdApi.ChatTypeSupergroup) ch.type).supergroupId;
+            TdApi.Supergroup sg = supergroups.get(sgId);
+            if (sg == null) {
+                try { sg = (TdApi.Supergroup) callSync(new TdApi.GetSupergroup(sgId), 1500); if (sg != null) supergroups.put(sgId, sg); } catch (Exception ignored) {}
+            }
+            return sg != null && sg.isForum;
+        }
+        if (ch != null && ch.type instanceof TdApi.ChatTypePrivate) {
+            long uid = ((TdApi.ChatTypePrivate) ch.type).userId;
+            TdApi.User u = users.get(uid);
+            if (u == null) {
+                try { u = (TdApi.User) callSync(new TdApi.GetUser(uid), 1500); } catch (Exception ignored) {}
+            }
+            if (u != null && u.type instanceof TdApi.UserTypeBot) {
+                try {
+                    Object hasT = u.type.getClass().getField("hasTopics").get(u.type);
+                    return hasT instanceof Boolean && ((Boolean) hasT).booleanValue();
+                } catch (Throwable ignored) {}
+            }
+        }
+        return false;
+    }
+
+    public JSONObject getChatMediaPage(long chatId, long fromMsgId, int limit) {
+        JSONObject out = new JSONObject();
+        JSONArray items = new JSONArray();
+        long nextFrom = 0L;
+        try {
+            if (chatId == 0) { if (myUserId == 0) getMyProfile(); if (myUserId > 0) chatId = myUserId; }
+            if (limit <= 0) limit = 50;
+            TdApi.FoundChatMessages res = (TdApi.FoundChatMessages) callSync(
+                new TdApi.SearchChatMessages(chatId, null, "", null, fromMsgId, 0, limit, new TdApi.SearchMessagesFilterPhotoAndVideo()), 8000);
+            if (res != null && res.messages != null) {
+                nextFrom = res.nextFromMessageId;
+                for (int i = res.messages.length - 1; i >= 0; i--) {
+                    TdApi.Message m = res.messages[i];
+                    if (m == null || m.content == null) continue;
+                    if (fromMsgId > 0 && m.id >= fromMsgId) continue;
+                    if (m.selfDestructType != null) continue;
+                    String senderName = getSenderName(m.senderId);
+                    String cap = "";
+                    String url = "";
+                    String thumb = "";
+                    String kind = "photo";
+                    if (m.content instanceof TdApi.MessagePhoto) {
+                        TdApi.MessagePhoto mp = (TdApi.MessagePhoto) m.content;
+                        if (mp.photo != null && mp.photo.sizes.length > 0) {
+                            TdApi.File pf = mp.photo.sizes[mp.photo.sizes.length - 1].photo;
+                            TdApi.File lf = files.get(pf.id);
+                            if (lf != null) pf = lf;
+                            url = "/photo?file_id=" + fileUrlParam(pf);
+                            TdApi.File tf = mp.photo.sizes[0].photo;
+                            TdApi.File ltf = files.get(tf.id);
+                            if (ltf != null) tf = ltf;
+                            thumb = "/photo?file_id=" + fileUrlParam(tf);
+                            kind = "photo";
+                        }
+                        if (mp.caption != null && mp.caption.text != null) cap = mp.caption.text;
+                    } else if (m.content instanceof TdApi.MessageVideo) {
+                        TdApi.MessageVideo mv = (TdApi.MessageVideo) m.content;
+                        if (mv.video != null && mv.video.video != null) {
+                            TdApi.File vf = files.get(mv.video.video.id);
+                            if (vf == null) vf = mv.video.video;
+                            url = "/video?file_id=td_" + vf.id;
+                            if (mv.video.thumbnail != null && mv.video.thumbnail.file != null) {
+                                thumb = "/photo?file_id=" + fileUrlParam(mv.video.thumbnail.file);
+                            }
+                            kind = "video";
+                        }
+                        if (mv.caption != null && mv.caption.text != null) cap = mv.caption.text;
+                    }
+                    if (!url.isEmpty()) {
+                        JSONObject it = new JSONObject();
+                        it.put("msg_id", m.id);
+                        it.put("url", url);
+                        it.put("thumb", thumb);
+                        it.put("kind", kind);
+                        String rep = (senderName != null ? senderName : "") + ": " + cap;
+                        if (rep.length() > 140) rep = rep.substring(0, 140);
+                        it.put("reply_text", rep);
+                        items.put(it);
+                    }
+                }
+            }
+            out.put("items", items);
+            out.put("next_from_msg_id", nextFrom);
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    public JSONObject getCommentThread(long chatId, long msgId) {
+        JSONObject out = new JSONObject();
+        try {
+            TdApi.MessageThreadInfo info = (TdApi.MessageThreadInfo) callSync(new TdApi.GetMessageThread(chatId, msgId), 8000);
+            if (info != null && info.chatId != 0 && info.messageThreadId != 0) {
+                String key = info.chatId + "_" + info.messageThreadId;
+                commentThreadKeys.add(key);
+                if (info.messages != null && info.messages.length > 0) {
+                    commentRootCache.put(key, info.messages);
+                }
+                client.send(new TdApi.OpenChat(info.chatId), null);
+                out.put("ok", true);
+                out.put("chat_id", String.valueOf(info.chatId));
+                out.put("thread_id", String.valueOf(info.messageThreadId));
+                return out;
+            }
+        } catch (Exception ignored) {}
+        try { out.put("ok", false); } catch (Exception ignored) {}
+        return out;
+    }
+
     public JSONObject getHomeJson() {
         ensureScopeSettings();
         if (!initialChatsLoaded) {
@@ -537,6 +778,7 @@ public class TdLibEngine implements Client.ResultHandler {
             root.put("groups", gArr);
             root.put("channels", cArr);
             root.put("mode", mode);
+            root.put("conn_state", connectionStateName);
         } catch (Exception ignored) {}
         return root;
     }
@@ -551,6 +793,14 @@ public class TdLibEngine implements Client.ResultHandler {
             } catch (Throwable ignored) {}
         }
         return 0L;
+    }
+
+    private TdApi.MessageTopic makeTopic(long chatId, long threadId) {
+        if (threadId == 0) return null;
+        if (commentThreadKeys.contains(chatId + "_" + threadId) || !isForumChat(chatId)) {
+            return new TdApi.MessageTopicThread(threadId);
+        }
+        return makeTopic(threadId);
     }
 
     private static TdApi.MessageTopic makeTopic(long threadId) {
@@ -647,35 +897,99 @@ public class TdLibEngine implements Client.ResultHandler {
     }
 
     public JSONArray getMessages(long chatId, long threadId, long fromMessageId, int limit) {
+        return getMessages(chatId, threadId, fromMessageId, limit, false);
+    }
+
+    public JSONArray getMessages(long chatId, long threadId, long fromMessageId, int limit, boolean forceCommentThread) {
         JSONArray out = new JSONArray();
         try {
+            boolean isComment = forceCommentThread || (threadId != 0 && commentThreadKeys.contains(chatId + "_" + threadId));
+            if (isComment) {
+                if (threadId <= 0) return out;
+                commentThreadKeys.add(chatId + "_" + threadId);
+            }
             if (fromMessageId == 0) {
+                if (chats.get(chatId) == null) {
+                    try {
+                        TdApi.Chat ch = (TdApi.Chat) callSync(new TdApi.GetChat(chatId), 1500);
+                        if (ch != null) chats.put(ch.id, ch);
+                    } catch (Exception ignored) {}
+                }
                 client.send(new TdApi.OpenChat(chatId), null);
             }
             TdApi.Message[] msgArr = null;
-            if (threadId != 0) {
-                TdApi.MessageTopic topObj = makeTopic(threadId);
-                TdApi.FoundChatMessages fcm = (TdApi.FoundChatMessages) callSync(
-                    new TdApi.SearchChatMessages(chatId, topObj, "", null, fromMessageId, 0, limit, null), 10000);
-                if ((fcm == null || fcm.messages == null || fcm.messages.length <= 2) && fromMessageId == 0) {
-                    Thread.sleep(250);
-                    fcm = (TdApi.FoundChatMessages) callSync(
-                        new TdApi.SearchChatMessages(chatId, topObj, "", null, 0, 0, limit, null), 10000);
-                }
-                if (fcm != null) msgArr = fcm.messages;
-            } else {
-                TdApi.Messages res = (TdApi.Messages) callSync(new TdApi.GetChatHistory(chatId, fromMessageId, 0, limit, false), 10000);
-                if (fromMessageId == 0 && (res == null || res.messages == null || res.messages.length <= 2)) {
-                    long oldest = (res != null && res.messages != null && res.messages.length > 0)
-                        ? res.messages[res.messages.length - 1].id : 0;
-                    if (oldest > 0) {
-                        try { callSync(new TdApi.GetChatHistory(chatId, oldest, 0, limit, false), 6000); } catch (Exception ignored) {}
-                    } else {
-                        Thread.sleep(300);
-                    }
-                    res = (TdApi.Messages) callSync(new TdApi.GetChatHistory(chatId, 0, 0, limit, false), 10000);
+            if (isComment || (threadId != 0 && !isForumChat(chatId))) {
+                TdApi.Messages res = null;
+                try {
+                    res = (TdApi.Messages) callSync(
+                        new TdApi.GetMessageThreadHistory(chatId, threadId, fromMessageId, 0, limit), 10000);
+                } catch (Exception ignored) {}
+                if (fromMessageId == 0 && (res == null || res.messages == null || res.messages.length == 0)) {
+                    Thread.sleep(350);
+                    try {
+                        res = (TdApi.Messages) callSync(
+                            new TdApi.GetMessageThreadHistory(chatId, threadId, 0, 0, limit), 10000);
+                    } catch (Exception ignored) {}
                 }
                 if (res != null) msgArr = res.messages;
+                if (isComment && fromMessageId == 0) {
+                    TdApi.Message[] roots = commentRootCache.get(chatId + "_" + threadId);
+                    if (roots != null && roots.length > 0) {
+                        List<TdApi.Message> combined = new ArrayList<>();
+                        Set<Long> seenRoot = new HashSet<>();
+                        if (msgArr != null) {
+                            for (TdApi.Message m : msgArr) {
+                                if (m != null && seenRoot.add(m.id)) combined.add(m);
+                            }
+                        }
+                        for (TdApi.Message rm : roots) {
+                            if (rm != null && seenRoot.add(rm.id)) combined.add(rm);
+                        }
+                        Collections.sort(combined, (a, b) -> Long.compare(b.id, a.id));
+                        msgArr = combined.toArray(new TdApi.Message[0]);
+                    }
+                }
+            } else if (threadId != 0) {
+                TdApi.Messages fres = (TdApi.Messages) callSync(
+                    new TdApi.GetForumTopicHistory(chatId, (int) threadId, fromMessageId, 0, limit), 10000);
+                if (fromMessageId == 0 && (fres == null || fres.messages == null || fres.messages.length == 0)) {
+                    Thread.sleep(250);
+                    fres = (TdApi.Messages) callSync(
+                        new TdApi.GetForumTopicHistory(chatId, (int) threadId, 0, 0, limit), 10000);
+                }
+                if (fres != null) msgArr = fres.messages;
+            } else {
+                List<TdApi.Message> collected = new ArrayList<>();
+                Set<Long> seen = new HashSet<>();
+                long curFrom = fromMessageId;
+                int emptyTries = 0;
+                for (int pass = 0; pass < 5 && collected.size() < limit; pass++) {
+                    int need = Math.max(10, limit - collected.size());
+                    TdApi.Messages res = (TdApi.Messages) callSync(new TdApi.GetChatHistory(chatId, curFrom, 0, need, false), 10000);
+                    if (res == null || res.messages == null || res.messages.length == 0) {
+                        if (emptyTries == 0) {
+                            emptyTries++;
+                            Thread.sleep(250);
+                            continue;
+                        }
+                        break;
+                    }
+                    int addedInPass = 0;
+                    long minIdInPass = Long.MAX_VALUE;
+                    for (TdApi.Message mm : res.messages) {
+                        if (mm == null) continue;
+                        if (mm.id < minIdInPass) minIdInPass = mm.id;
+                        if (fromMessageId > 0 && mm.id >= fromMessageId) continue;
+                        if (seen.add(mm.id)) {
+                            collected.add(mm);
+                            addedInPass++;
+                        }
+                    }
+                    if (minIdInPass <= 1 || minIdInPass == Long.MAX_VALUE) break;
+                    if (addedInPass == 0 && res.messages.length == 1 && res.messages[0].id == curFrom) break;
+                    curFrom = minIdInPass;
+                }
+                msgArr = collected.toArray(new TdApi.Message[0]);
             }
             if (msgArr != null) {
                 Map<Long, TdApi.Message> byId = new HashMap<>();
@@ -900,6 +1214,8 @@ public class TdLibEngine implements Client.ResultHandler {
 
     public String getChatStatusText(long chatId) {
         try {
+            String connTxt = getConnectionStatusText(false);
+            if (!connTxt.isEmpty()) return connTxt;
             Long at = chatActionTime.get(chatId);
             String act = chatActionText.get(chatId);
             if (at != null && act != null && (System.currentTimeMillis() - at) < 6000) {
@@ -914,8 +1230,8 @@ public class TdLibEngine implements Client.ResultHandler {
                 if (u == null) try { u = (TdApi.User) callSync(new TdApi.GetUser(uid), 1500); } catch (Exception ignored) {}
                 if (u == null) return "";
                 boolean en = isEnglish;
-                if (u.type instanceof TdApi.UserTypeBot) return en ? "bot" : "бот";
-                if (u.status instanceof TdApi.UserStatusOnline) return en ? "online" : "в сети";
+                if (u.type instanceof TdApi.UserTypeBot) return com.metrogram.app.util.Strings.getLive("bot_word");
+                if (u.status instanceof TdApi.UserStatusOnline) return com.metrogram.app.util.Strings.getLive("online_word").toLowerCase(Locale.getDefault());
                 if (u.status instanceof TdApi.UserStatusOffline) {
                     long wasSec = ((TdApi.UserStatusOffline) u.status).wasOnline;
                     long nowSec = System.currentTimeMillis() / 1000L;
@@ -979,10 +1295,66 @@ public class TdLibEngine implements Client.ResultHandler {
         return "";
     }
 
+    private boolean isChatMember(TdApi.Chat c) {
+        if (c == null) return false;
+        if (c.type instanceof TdApi.ChatTypePrivate || c.type instanceof TdApi.ChatTypeSecret) return true;
+        if (c.type instanceof TdApi.ChatTypeSupergroup) {
+            long sgId = ((TdApi.ChatTypeSupergroup) c.type).supergroupId;
+            TdApi.Supergroup sg = supergroups.get(sgId);
+            if (sg == null) {
+                try { sg = (TdApi.Supergroup) callSync(new TdApi.GetSupergroup(sgId), 1200); } catch (Exception ignored) {}
+            }
+            if (sg == null) return false;
+            if (sg.status instanceof TdApi.ChatMemberStatusRestricted) {
+                return ((TdApi.ChatMemberStatusRestricted) sg.status).isMember;
+            }
+            return !(sg.status instanceof TdApi.ChatMemberStatusLeft || sg.status instanceof TdApi.ChatMemberStatusBanned);
+        }
+        if (c.type instanceof TdApi.ChatTypeBasicGroup) {
+            long bgId = ((TdApi.ChatTypeBasicGroup) c.type).basicGroupId;
+            TdApi.BasicGroup bg = basicGroups.get(bgId);
+            if (bg == null) {
+                try { bg = (TdApi.BasicGroup) callSync(new TdApi.GetBasicGroup(bgId), 1200); } catch (Exception ignored) {}
+            }
+            if (bg == null) return false;
+            if (bg.status instanceof TdApi.ChatMemberStatusRestricted) {
+                return ((TdApi.ChatMemberStatusRestricted) bg.status).isMember;
+            }
+            return !(bg.status instanceof TdApi.ChatMemberStatusLeft || bg.status instanceof TdApi.ChatMemberStatusBanned);
+        }
+        return false;
+    }
+
+    public JSONObject joinChat(long chatId) {
+        JSONObject out = new JSONObject();
+        try {
+            TdApi.Object res = callSync(new TdApi.JoinChat(chatId), 8000);
+            if (res instanceof TdApi.Error) {
+                out.put("ok", false);
+                out.put("error", ((TdApi.Error) res).message);
+            } else {
+                out.put("ok", true);
+                try {
+                    TdApi.Chat ch = (TdApi.Chat) callSync(new TdApi.GetChat(chatId), 3000);
+                    if (ch != null) chats.put(ch.id, ch);
+                } catch (Exception ignored) {}
+            }
+        } catch (Exception ex) {
+            try { out.put("ok", false); out.put("error", ex.getMessage()); } catch (Exception ignored) {}
+        }
+        return out;
+    }
+
     public JSONObject getChatMeta(long chatId) {
         JSONObject out = new JSONObject();
         try {
             TdApi.Chat c = chats.get(chatId);
+            if (c == null) {
+                try {
+                    c = (TdApi.Chat) callSync(new TdApi.GetChat(chatId), 2000);
+                    if (c != null) chats.put(c.id, c);
+                } catch (Exception ignored) {}
+            }
             if (c != null) {
                 if (c.type instanceof TdApi.ChatTypePrivate) {
                     out.put("type", "private");
@@ -1024,6 +1396,7 @@ public class TdLibEngine implements Client.ResultHandler {
                     out.put("linked_chat_title", lc != null ? lc.title : "Обсуждение");
                 }
             }
+            out.put("is_member", isChatMember(c));
         } catch (Exception ignored) {}
         return out;
     }
@@ -1039,7 +1412,7 @@ public class TdLibEngine implements Client.ResultHandler {
                     JSONObject p = new JSONObject();
                     p.put("id", pm.id);
                     String t = extractHomePreview(pm.content);
-                    if (t.isEmpty()) t = "Закреплённое сообщение";
+                    if (t.isEmpty()) t = isEnglish ? "Pinned message" : "Закреплённое сообщение";
                     p.put("text", t);
                     p.put("sender", getSenderName(pm.senderId));
                     all.put(p);
@@ -1239,6 +1612,38 @@ public class TdLibEngine implements Client.ResultHandler {
         return ids;
     }
 
+    private final Map<Long, Map<Long, TdApi.ChatAdministrator>> chatAdminsCache = new ConcurrentHashMap<>();
+    private final Map<Long, Long> chatAdminsCacheTime = new ConcurrentHashMap<>();
+
+    private Map<Long, TdApi.ChatAdministrator> getChatAdminsMap(long chatId) {
+        TdApi.Chat ch = chats.get(chatId);
+        if (ch == null) return Collections.emptyMap();
+        if (ch.type instanceof TdApi.ChatTypeSupergroup) {
+            if (((TdApi.ChatTypeSupergroup) ch.type).isChannel) return Collections.emptyMap();
+        } else if (!(ch.type instanceof TdApi.ChatTypeBasicGroup)) {
+            return Collections.emptyMap();
+        }
+        Long ts = chatAdminsCacheTime.get(chatId);
+        Map<Long, TdApi.ChatAdministrator> cached = chatAdminsCache.get(chatId);
+        long now = System.currentTimeMillis();
+        if (cached != null && ts != null && (now - ts) < 120_000L) {
+            return cached;
+        }
+        try {
+            TdApi.ChatAdministrators res = (TdApi.ChatAdministrators) callSync(new TdApi.GetChatAdministrators(chatId), 1500);
+            if (res != null && res.administrators != null) {
+                Map<Long, TdApi.ChatAdministrator> map = new ConcurrentHashMap<>();
+                for (TdApi.ChatAdministrator adm : res.administrators) {
+                    if (adm != null) map.put(adm.userId, adm);
+                }
+                chatAdminsCache.put(chatId, map);
+                chatAdminsCacheTime.put(chatId, now);
+                return map;
+            }
+        } catch (Exception ignored) {}
+        return cached != null ? cached : Collections.emptyMap();
+    }
+
     private String getSenderName(TdApi.MessageSender senderId) {
         if (senderId instanceof TdApi.MessageSenderUser) {
             long u = ((TdApi.MessageSenderUser) senderId).userId;
@@ -1278,13 +1683,20 @@ public class TdLibEngine implements Client.ResultHandler {
             }
             o.put("time", sdf.format(new Date(m.date * 1000L)));
             o.put("date_ts", (long) m.date);
-            String senderName = "Участник";
+            String senderName = isEnglish ? "Member" : "Участник";
             String uid = "";
+            String senderRole = "";
+            String senderTitle = "";
             if (m.senderId instanceof TdApi.MessageSenderUser) {
                 long u = ((TdApi.MessageSenderUser) m.senderId).userId;
                 uid = String.valueOf(u);
                 TdApi.User uo = users.get(u);
                 if (uo != null) senderName = (uo.firstName + " " + uo.lastName).trim();
+                TdApi.ChatAdministrator adm = getChatAdminsMap(m.chatId).get(u);
+                if (adm != null) {
+                    senderRole = adm.isOwner ? "owner" : "admin";
+                    if (adm.customTitle != null) senderTitle = adm.customTitle.trim();
+                }
             } else if (m.senderId instanceof TdApi.MessageSenderChat) {
                 long sc = ((TdApi.MessageSenderChat) m.senderId).chatId;
                 uid = String.valueOf(sc);
@@ -1293,7 +1705,16 @@ public class TdLibEngine implements Client.ResultHandler {
             }
             o.put("sender", senderName);
             o.put("user_id", uid);
-            String txt = extractContentText(m.content);
+            if (!senderRole.isEmpty()) o.put("sender_role", senderRole);
+            if (!senderTitle.isEmpty()) o.put("sender_title", senderTitle);
+            boolean isSvc = isServiceContent(m.content);
+            String txt = isSvc ? formatServiceText(m, senderName, byId) : extractContentText(m.content);
+            if (isSvc) {
+                o.put("is_service", true);
+                if (m.content instanceof TdApi.MessagePinMessage) {
+                    o.put("pin_msg_id", ((TdApi.MessagePinMessage) m.content).messageId);
+                }
+            }
             if (m.sendingState instanceof TdApi.MessageSendingStateFailed) {
                 TdApi.MessageSendingStateFailed fs = (TdApi.MessageSendingStateFailed) m.sendingState;
                 String ferr = (fs.error != null && fs.error.message != null) ? fs.error.message : "ошибка";
@@ -1324,6 +1745,7 @@ public class TdLibEngine implements Client.ResultHandler {
                     TdApi.File lf = files.get(pf.id);
                     if (lf != null) pf = lf;
                     o.put("media_url", "/photo?file_id=" + fileUrlParam(pf));
+                    if (mp.hasSpoiler) o.put("has_spoiler", true);
                     TdApi.PhotoSize lastSz = mp.photo.sizes[mp.photo.sizes.length - 1];
                     if (lastSz.width > 0 && lastSz.height > 0) {
                         o.put("media_w", lastSz.width);
@@ -1369,6 +1791,7 @@ public class TdLibEngine implements Client.ResultHandler {
                     TdApi.File vf = files.get(mv.video.video.id);
                     if (vf == null) vf = mv.video.video;
                     o.put("video_url", "/video?file_id=td_" + vf.id);
+                    if (mv.hasSpoiler) o.put("has_spoiler", true);
                     if (mv.video.width > 0 && mv.video.height > 0) {
                         o.put("media_w", mv.video.width);
                         o.put("media_h", mv.video.height);
@@ -1412,6 +1835,7 @@ public class TdLibEngine implements Client.ResultHandler {
                 if (ma.animation != null && ma.animation.animation != null) {
                     o.put("video_url", "/video?file_id=td_" + ma.animation.animation.id);
                     o.put("is_gif", true);
+                    if (ma.hasSpoiler) o.put("has_spoiler", true);
                     if (ma.animation.width > 0 && ma.animation.height > 0) {
                         o.put("media_w", ma.animation.width);
                         o.put("media_h", ma.animation.height);
@@ -1432,6 +1856,16 @@ public class TdLibEngine implements Client.ResultHandler {
                     long dSz = df.size > 0 ? df.size : df.expectedSize;
                     o.put("file_size", dSz);
                     if (md.document.fileName != null) o.put("file_name", md.document.fileName);
+                    if (md.document.minithumbnail != null && md.document.minithumbnail.data != null && md.document.minithumbnail.data.length > 0) {
+                        o.put("mini_thumb", android.util.Base64.encodeToString(md.document.minithumbnail.data, android.util.Base64.NO_WRAP));
+                    }
+                    if (md.document.thumbnail != null && md.document.thumbnail.file != null) {
+                        TdApi.File tf = files.get(md.document.thumbnail.file.id);
+                        if (tf == null) tf = md.document.thumbnail.file;
+                        o.put("file_thumb_url", "/photo?file_id=" + fileUrlParam(tf));
+                    } else if (md.document.mimeType != null && md.document.mimeType.startsWith("image/") && dSz > 0 && dSz <= 15L * 1024L * 1024L) {
+                        o.put("file_thumb_url", "/photo?file_id=" + fileUrlParam(df));
+                    }
                 }
             } else if (m.content instanceof TdApi.MessagePoll) {
                 TdApi.MessagePoll mpl = (TdApi.MessagePoll) m.content;
@@ -1526,7 +1960,7 @@ public class TdLibEngine implements Client.ResultHandler {
                     fwdFrom = getSenderName(new TdApi.MessageSenderChat(((TdApi.MessageOriginChat) orig).senderChatId));
                 } else if (orig instanceof TdApi.MessageOriginChannel) {
                     TdApi.Chat ch = chats.get(((TdApi.MessageOriginChannel) orig).chatId);
-                    fwdFrom = ch != null ? ch.title : "Канал";
+                    fwdFrom = ch != null ? ch.title : (isEnglish ? "Channel" : "Канал");
                 } else if (orig instanceof TdApi.MessageOriginHiddenUser) {
                     fwdFrom = ((TdApi.MessageOriginHiddenUser) orig).senderName;
                 }
@@ -1554,7 +1988,7 @@ public class TdLibEngine implements Client.ResultHandler {
                     rSender = getSenderName(orig.senderId);
                     if (rText.isEmpty()) rText = extractReplyPreview(orig.content);
                 }
-                if (rText.isEmpty()) rText = "Сообщение";
+                if (rText.isEmpty()) rText = isEnglish ? "Message" : "Сообщение";
                 o.put("reply_sender", rSender);
                 o.put("reply_text", rText);
             }
@@ -1585,6 +2019,11 @@ public class TdLibEngine implements Client.ResultHandler {
                     if (kbRows.length() > 0) o.put("inline_buttons", kbRows);
                 }
             }
+            if (isChannelChat(m.chatId) && (hasChannelDiscussion(m.chatId) || (m.interactionInfo != null && m.interactionInfo.replyInfo != null))) {
+                int rCnt = (m.interactionInfo != null && m.interactionInfo.replyInfo != null) ? m.interactionInfo.replyInfo.replyCount : 0;
+                o.put("has_comments", true);
+                o.put("reply_count", rCnt);
+            }
             if (m.interactionInfo != null && m.interactionInfo.reactions != null && m.interactionInfo.reactions.reactions != null) {
                 for (TdApi.MessageReaction mr : m.interactionInfo.reactions.reactions) {
                     if (mr != null && mr.type instanceof TdApi.ReactionTypeEmoji) {
@@ -1603,15 +2042,42 @@ public class TdLibEngine implements Client.ResultHandler {
         }
     }
 
+    private static String maskSpoilersPlain(TdApi.FormattedText ft) {
+        if (ft == null || ft.text == null) return "";
+        if (ft.entities == null || ft.entities.length == 0) return ft.text;
+        char[] chars = ft.text.toCharArray();
+        boolean changed = false;
+        for (TdApi.TextEntity e : ft.entities) {
+            if (e != null && e.type instanceof TdApi.TextEntityTypeSpoiler) {
+                int s = Math.max(0, e.offset);
+                int end = Math.min(chars.length, e.offset + e.length);
+                for (int i = s; i < end; i++) {
+                    if (!Character.isWhitespace(chars[i])) {
+                        chars[i] = '\u2592';
+                        changed = true;
+                    }
+                }
+            }
+        }
+        return changed ? new String(chars) : ft.text;
+    }
+
     private String extractReplyPreview(TdApi.MessageContent c) {
         if (c == null) return isEnglish ? "Message" : "Сообщение";
+        if (c instanceof TdApi.MessageText) {
+            return maskSpoilersPlain(((TdApi.MessageText) c).text);
+        }
         if (c instanceof TdApi.MessagePhoto) {
-            String cap = ((TdApi.MessagePhoto) c).caption.text;
-            return cap.isEmpty() ? (isEnglish ? "Photo" : "Фото") : ((isEnglish ? "Photo: " : "Фото: ") + cap);
+            TdApi.MessagePhoto mp = (TdApi.MessagePhoto) c;
+            String cap = maskSpoilersPlain(mp.caption);
+            String lbl = mp.hasSpoiler ? (isEnglish ? "Photo (spoiler)" : "Фото (спойлер)") : (isEnglish ? "Photo" : "Фото");
+            return cap.isEmpty() ? lbl : (lbl + ": " + cap);
         }
         if (c instanceof TdApi.MessageVideo) {
-            String cap = ((TdApi.MessageVideo) c).caption.text;
-            return cap.isEmpty() ? (isEnglish ? "Video" : "Видео") : ((isEnglish ? "Video: " : "Видео: ") + cap);
+            TdApi.MessageVideo mv = (TdApi.MessageVideo) c;
+            String cap = maskSpoilersPlain(mv.caption);
+            String lbl = mv.hasSpoiler ? (isEnglish ? "Video (spoiler)" : "Видео (спойлер)") : (isEnglish ? "Video" : "Видео");
+            return cap.isEmpty() ? lbl : (lbl + ": " + cap);
         }
         if (c instanceof TdApi.MessageVideoNote) return isEnglish ? "Video message" : "Видеосообщение";
         if (c instanceof TdApi.MessageSticker) {
@@ -1624,31 +2090,45 @@ public class TdLibEngine implements Client.ResultHandler {
             return t.isEmpty() ? (isEnglish ? "Audio" : "Аудио") : ((isEnglish ? "Audio: " : "Аудио: ") + t);
         }
         if (c instanceof TdApi.MessageAnimation) {
-            String cap = ((TdApi.MessageAnimation) c).caption.text;
-            return cap.isEmpty() ? "GIF" : ("GIF: " + cap);
+            TdApi.MessageAnimation ma = (TdApi.MessageAnimation) c;
+            String cap = maskSpoilersPlain(ma.caption);
+            String lbl = ma.hasSpoiler ? (isEnglish ? "GIF (spoiler)" : "GIF (спойлер)") : "GIF";
+            return cap.isEmpty() ? lbl : (lbl + ": " + cap);
         }
         return extractContentText(c);
     }
 
     private String extractHomePreview(TdApi.MessageContent c) {
         if (c == null) return "";
+        if (c instanceof TdApi.MessageText) {
+            return maskSpoilersPlain(((TdApi.MessageText) c).text);
+        }
         if (c instanceof TdApi.MessagePhoto) {
-            String cap = ((TdApi.MessagePhoto) c).caption.text;
-            return cap.isEmpty() ? (isEnglish ? "Photo" : "Фото") : ((isEnglish ? "Photo: " : "Фото: ") + cap);
+            TdApi.MessagePhoto mp = (TdApi.MessagePhoto) c;
+            String cap = maskSpoilersPlain(mp.caption);
+            String lbl = mp.hasSpoiler ? (isEnglish ? "Photo (spoiler)" : "Фото (спойлер)") : (isEnglish ? "Photo" : "Фото");
+            return cap.isEmpty() ? lbl : (lbl + ": " + cap);
         }
         if (c instanceof TdApi.MessageVideo) {
-            String cap = ((TdApi.MessageVideo) c).caption.text;
-            return cap.isEmpty() ? (isEnglish ? "Video" : "Видео") : ((isEnglish ? "Video: " : "Видео: ") + cap);
+            TdApi.MessageVideo mv = (TdApi.MessageVideo) c;
+            String cap = maskSpoilersPlain(mv.caption);
+            String lbl = mv.hasSpoiler ? (isEnglish ? "Video (spoiler)" : "Видео (спойлер)") : (isEnglish ? "Video" : "Видео");
+            return cap.isEmpty() ? lbl : (lbl + ": " + cap);
         }
         if (c instanceof TdApi.MessageVideoNote) return isEnglish ? "Video message" : "Видеосообщение";
         if (c instanceof TdApi.MessageSticker) {
-            String emo = ((TdApi.MessageSticker) c).sticker != null ? ((TdApi.MessageSticker) c).sticker.emoji : "";
             return isEnglish ? "Sticker" : "Стикер";
         }
         if (c instanceof TdApi.MessageVoiceNote) return isEnglish ? "Voice message" : "Голосовое сообщение";
         if (c instanceof TdApi.MessageAudio) {
             String t = ((TdApi.MessageAudio) c).audio.title;
             return t.isEmpty() ? (isEnglish ? "Audio" : "Аудио") : ((isEnglish ? "Audio: " : "Аудио: ") + t);
+        }
+        if (c instanceof TdApi.MessageAnimation) {
+            TdApi.MessageAnimation ma = (TdApi.MessageAnimation) c;
+            String cap = maskSpoilersPlain(ma.caption);
+            String lbl = ma.hasSpoiler ? (isEnglish ? "GIF (spoiler)" : "GIF (спойлер)") : "GIF";
+            return cap.isEmpty() ? lbl : (lbl + ": " + cap);
         }
         return extractContentText(c);
     }
@@ -2073,16 +2553,164 @@ public class TdLibEngine implements Client.ResultHandler {
         if (c instanceof TdApi.MessageSticker) return "";
         if (c instanceof TdApi.MessageAnimatedEmoji) return ((TdApi.MessageAnimatedEmoji) c).emoji;
         if (c instanceof TdApi.MessagePoll) return (isEnglish ? "Poll: " : "Опрос: ") + ((TdApi.MessagePoll) c).poll.question.text;
-        if (c instanceof TdApi.MessagePinMessage) return isEnglish ? "Pinned message" : "Закреплено сообщение";
+        if (c instanceof TdApi.MessagePinMessage) return isEnglish ? "Pinned a message" : "Закреплено сообщение";
         if (c instanceof TdApi.MessageCall) return isEnglish ? "Call" : "Звонок";
-        if (c instanceof TdApi.MessageChatAddMembers) return isEnglish ? "Member joined" : "Участник добавлен";
-        if (c instanceof TdApi.MessageChatDeleteMember) return isEnglish ? "Member left" : "Участник вышел";
+        if (c instanceof TdApi.MessageChatAddMembers) return isEnglish ? "Joined the group" : "Участник добавлен";
+        if (c instanceof TdApi.MessageChatDeleteMember) return isEnglish ? "Left the group" : "Участник вышел";
+        if (c instanceof TdApi.MessageChatJoinByLink) return isEnglish ? "Joined via invite link" : "Присоединился по ссылке";
+        if (c instanceof TdApi.MessageChatJoinByRequest) return isEnglish ? "Was accepted to the group" : "Принят в группу";
+        if (c instanceof TdApi.MessageChatChangeTitle) return (isEnglish ? "Group name changed to " : "Название изменено на ") + ((TdApi.MessageChatChangeTitle) c).title;
+        if (c instanceof TdApi.MessageChatChangePhoto) return isEnglish ? "Group photo changed" : "Фото чата обновлено";
+        if (c instanceof TdApi.MessageChatDeletePhoto) return isEnglish ? "Group photo removed" : "Фото чата удалено";
+        if (c instanceof TdApi.MessageBasicGroupChatCreate) return (isEnglish ? "Group created: " : "Создана группа: ") + ((TdApi.MessageBasicGroupChatCreate) c).title;
+        if (c instanceof TdApi.MessageSupergroupChatCreate) return (isEnglish ? "Group created: " : "Создана группа: ") + ((TdApi.MessageSupergroupChatCreate) c).title;
+        if (c instanceof TdApi.MessageForumTopicCreated) return (isEnglish ? "Topic created: " : "Создана тема: ") + ((TdApi.MessageForumTopicCreated) c).name;
+        if (c instanceof TdApi.MessageForumTopicIsClosedToggled) {
+            return ((TdApi.MessageForumTopicIsClosedToggled) c).isClosed
+                ? (isEnglish ? "Topic closed" : "Тема закрыта")
+                : (isEnglish ? "Topic reopened" : "Тема открыта");
+        }
+        if (c instanceof TdApi.MessageVideoChatStarted) return isEnglish ? "Video chat started" : "Видеочат начался";
+        if (c instanceof TdApi.MessageVideoChatEnded) return isEnglish ? "Video chat ended" : "Видеочат завершился";
+        if (c instanceof TdApi.MessageChatSetMessageAutoDeleteTime) {
+            int sec = ((TdApi.MessageChatSetMessageAutoDeleteTime) c).messageAutoDeleteTime;
+            return sec <= 0
+                ? (isEnglish ? "Auto-delete disabled" : "Автоудаление отключено")
+                : (isEnglish ? "Auto-delete timer updated" : "Таймер автоудаления обновлён");
+        }
+        if (c instanceof TdApi.MessageScreenshotTaken) return isEnglish ? "Took a screenshot" : "Сделан скриншот";
         if (c instanceof TdApi.MessageUnsupported) {
             return isEnglish ? "[Unsupported message — update TDLib]" : "[Неподдерживаемое сообщение — обновите TDLib]";
         }
         String richTxt = extractRichFallbackText(c);
         if (!richTxt.isEmpty()) return richTxt;
         return isEnglish ? "[Message]" : "[Сообщение]";
+    }
+
+    private boolean isServiceContent(TdApi.MessageContent c) {
+        return c instanceof TdApi.MessagePinMessage
+            || c instanceof TdApi.MessageChatAddMembers
+            || c instanceof TdApi.MessageChatDeleteMember
+            || c instanceof TdApi.MessageChatJoinByLink
+            || c instanceof TdApi.MessageChatJoinByRequest
+            || c instanceof TdApi.MessageChatChangeTitle
+            || c instanceof TdApi.MessageChatChangePhoto
+            || c instanceof TdApi.MessageChatDeletePhoto
+            || c instanceof TdApi.MessageBasicGroupChatCreate
+            || c instanceof TdApi.MessageSupergroupChatCreate
+            || c instanceof TdApi.MessageChatUpgradeTo
+            || c instanceof TdApi.MessageChatUpgradeFrom
+            || c instanceof TdApi.MessageForumTopicCreated
+            || c instanceof TdApi.MessageForumTopicIsClosedToggled
+            || c instanceof TdApi.MessageVideoChatStarted
+            || c instanceof TdApi.MessageVideoChatEnded
+            || c instanceof TdApi.MessageChatSetMessageAutoDeleteTime
+            || c instanceof TdApi.MessageScreenshotTaken;
+    }
+
+    private String getUserDisplayName(long uid) {
+        if (uid <= 0) return "";
+        return getSenderName(new TdApi.MessageSenderUser(uid));
+    }
+
+    private String formatServiceText(TdApi.Message m, String actorName, Map<Long, TdApi.Message> byId) {
+        TdApi.MessageContent c = m.content;
+        String actor = (actorName != null && !actorName.isEmpty()) ? actorName : (isEnglish ? "Someone" : "Кто-то");
+        long senderUid = (m.senderId instanceof TdApi.MessageSenderUser) ? ((TdApi.MessageSenderUser) m.senderId).userId : 0L;
+
+        if (c instanceof TdApi.MessagePinMessage) {
+            long pid = ((TdApi.MessagePinMessage) c).messageId;
+            TdApi.Message pm = (byId != null && byId.containsKey(pid)) ? byId.get(pid) : msgCache.get(pid);
+            if (pm == null && pid > 0) {
+                try { pm = (TdApi.Message) callSync(new TdApi.GetMessage(m.chatId, pid), 1000); } catch (Exception ignored) {}
+            }
+            String prev = pm != null ? extractReplyPreview(pm.content) : "";
+            if (prev.length() > 40) prev = prev.substring(0, 40) + "...";
+            if (!prev.isEmpty()) {
+                return isEnglish ? (actor + " pinned «" + prev + "»") : (actor + " закрепил(а) «" + prev + "»");
+            }
+            return isEnglish ? (actor + " pinned a message") : (actor + " закрепил(а) сообщение");
+        }
+        if (c instanceof TdApi.MessageChatJoinByLink) {
+            return isEnglish ? (actor + " joined the group via invite link") : (actor + " присоединился(ась) по ссылке");
+        }
+        if (c instanceof TdApi.MessageChatJoinByRequest) {
+            return isEnglish ? (actor + " was accepted to the group") : (actor + " принят(а) в группу");
+        }
+        if (c instanceof TdApi.MessageChatAddMembers) {
+            long[] ids = ((TdApi.MessageChatAddMembers) c).memberUserIds;
+            if (ids == null || ids.length == 0) {
+                return isEnglish ? (actor + " joined the group") : (actor + " вступил(а) в группу");
+            }
+            if (ids.length == 1 && ids[0] == senderUid) {
+                return isEnglish ? (actor + " joined the group") : (actor + " вступил(а) в группу");
+            }
+            StringBuilder names = new StringBuilder();
+            for (int i = 0; i < ids.length; i++) {
+                String n = getUserDisplayName(ids[i]);
+                if (n.isEmpty()) continue;
+                if (names.length() > 0) names.append(", ");
+                names.append(n);
+                if (i >= 3 && ids.length > 4) {
+                    names.append(isEnglish ? (" and " + (ids.length - i - 1) + " more") : (" и ещё " + (ids.length - i - 1)));
+                    break;
+                }
+            }
+            String target = names.length() > 0 ? names.toString() : (isEnglish ? "member" : "участника");
+            return isEnglish ? (actor + " added " + target) : (actor + " добавил(а) " + target);
+        }
+        if (c instanceof TdApi.MessageChatDeleteMember) {
+            long uid = ((TdApi.MessageChatDeleteMember) c).userId;
+            if (uid == senderUid || uid == 0) {
+                return isEnglish ? (actor + " left the group") : (actor + " покинул(а) группу");
+            }
+            String target = getUserDisplayName(uid);
+            if (target.isEmpty()) target = isEnglish ? "member" : "участника";
+            return isEnglish ? (actor + " removed " + target) : (actor + " удалил(а) " + target);
+        }
+        if (c instanceof TdApi.MessageChatChangeTitle) {
+            String t = ((TdApi.MessageChatChangeTitle) c).title;
+            return isEnglish ? (actor + " changed the group name to «" + t + "»") : (actor + " изменил(а) название на «" + t + "»");
+        }
+        if (c instanceof TdApi.MessageChatChangePhoto) {
+            return isEnglish ? (actor + " changed the group photo") : (actor + " обновил(а) фото чата");
+        }
+        if (c instanceof TdApi.MessageChatDeletePhoto) {
+            return isEnglish ? (actor + " removed the group photo") : (actor + " удалил(а) фото чата");
+        }
+        if (c instanceof TdApi.MessageBasicGroupChatCreate) {
+            String t = ((TdApi.MessageBasicGroupChatCreate) c).title;
+            return isEnglish ? (actor + " created the group «" + t + "»") : (actor + " создал(а) группу «" + t + "»");
+        }
+        if (c instanceof TdApi.MessageSupergroupChatCreate) {
+            String t = ((TdApi.MessageSupergroupChatCreate) c).title;
+            return isEnglish ? (actor + " created the group «" + t + "»") : (actor + " создал(а) группу «" + t + "»");
+        }
+        if (c instanceof TdApi.MessageForumTopicCreated) {
+            String t = ((TdApi.MessageForumTopicCreated) c).name;
+            return isEnglish ? (actor + " created topic «" + t + "»") : (actor + " создал(а) тему «" + t + "»");
+        }
+        if (c instanceof TdApi.MessageForumTopicIsClosedToggled) {
+            boolean closed = ((TdApi.MessageForumTopicIsClosedToggled) c).isClosed;
+            return closed
+                ? (isEnglish ? (actor + " closed the topic") : (actor + " закрыл(а) тему"))
+                : (isEnglish ? (actor + " reopened the topic") : (actor + " открыл(а) тему"));
+        }
+        if (c instanceof TdApi.MessageVideoChatStarted) {
+            return isEnglish ? (actor + " started a video chat") : (actor + " начал(а) видеочат");
+        }
+        if (c instanceof TdApi.MessageVideoChatEnded) {
+            return isEnglish ? "Video chat ended" : "Видеочат завершился";
+        }
+        if (c instanceof TdApi.MessageChatSetMessageAutoDeleteTime) {
+            int sec = ((TdApi.MessageChatSetMessageAutoDeleteTime) c).messageAutoDeleteTime;
+            if (sec <= 0) return isEnglish ? (actor + " disabled auto-delete") : (actor + " отключил(а) автоудаление");
+            return isEnglish ? (actor + " set auto-delete timer") : (actor + " настроил(а) таймер автоудаления");
+        }
+        if (c instanceof TdApi.MessageScreenshotTaken) {
+            return isEnglish ? (actor + " took a screenshot") : (actor + " сделал(а) скриншот");
+        }
+        return extractContentText(c);
     }
 
     private static final java.util.concurrent.atomic.AtomicInteger STAGE_SEQ = new java.util.concurrent.atomic.AtomicInteger(1);
@@ -2173,11 +2801,11 @@ public class TdLibEngine implements Client.ResultHandler {
         if (batch.isEmpty()) return;
         final TdApi.InputMessageContent[] arr = batch.toArray(new TdApi.InputMessageContent[0]);
         try {
-            callSync(new TdApi.SendMessageAlbum(chatId, makeTopic(threadId), replyTo, null, arr), 15000);
+            callSync(new TdApi.SendMessageAlbum(chatId, makeTopic(chatId, threadId), replyTo, null, arr), 15000);
         } catch (Exception ex) {
             for (TdApi.InputMessageContent item : arr) {
                 try {
-                    callSync(new TdApi.SendMessage(chatId, makeTopic(threadId), replyTo, null, null, item), 10000);
+                    callSync(new TdApi.SendMessage(chatId, makeTopic(chatId, threadId), replyTo, null, null, item), 10000);
                 } catch (Exception ignored) {}
             }
         }
@@ -2223,7 +2851,7 @@ public class TdLibEngine implements Client.ResultHandler {
                     File f = stagePhotoForTdLib(filesList.get(i), dims);
                     content = new TdApi.InputMessagePhoto(new TdApi.InputPhoto(new TdApi.InputFileLocal(f.getAbsolutePath()), null, null, null, dims[0], dims[1]), cap, false, sd, false);
                 }
-                callSync(new TdApi.SendMessage(chatId, makeTopic(threadId), i == 0 ? replyTo : null, null, null, content), 10000);
+                callSync(new TdApi.SendMessage(chatId, makeTopic(chatId, threadId), i == 0 ? replyTo : null, null, null, content), 10000);
             }
             return;
         }
@@ -2263,7 +2891,24 @@ public class TdLibEngine implements Client.ResultHandler {
     }
 
     public void sendMedia(long chatId, long threadId, File file, String kind, int durationSec, long replyToMsgId) throws Exception {
-        TdApi.InputFileLocal inf = new TdApi.InputFileLocal(file.getAbsolutePath());
+        sendMedia(chatId, threadId, file, kind, durationSec, replyToMsgId, null);
+    }
+
+    public void sendMedia(long chatId, long threadId, File file, String kind, int durationSec, long replyToMsgId, String origFileName) throws Exception {
+        File actualFile = file;
+        if ("file".equals(kind) && origFileName != null && !origFileName.trim().isEmpty()) {
+            String safeName = new File(origFileName.trim()).getName().replaceAll("[\\\\/:*?\"<>|]", "_");
+            if (!safeName.isEmpty() && !safeName.equals(file.getName())) {
+                File namedDir = new File(file.getParentFile(), "up_" + System.currentTimeMillis());
+                if (namedDir.exists() || namedDir.mkdirs()) {
+                    File renamed = new File(namedDir, safeName);
+                    if (file.renameTo(renamed)) {
+                        actualFile = renamed;
+                    }
+                }
+            }
+        }
+        TdApi.InputFileLocal inf = new TdApi.InputFileLocal(actualFile.getAbsolutePath());
         TdApi.InputMessageContent content;
         if ("video".equals(kind)) {
             content = new TdApi.InputMessageVideo(new TdApi.InputVideo(inf, null, null, 0, null, 0, 0, 0, true), null, false, null, false);
@@ -2277,7 +2922,7 @@ public class TdLibEngine implements Client.ResultHandler {
             content = new TdApi.InputMessagePhoto(new TdApi.InputPhoto(inf, null, null, null, 0, 0), null, false, null, false);
         }
         TdApi.InputMessageReplyTo replyTo = replyToMsgId > 0 ? new TdApi.InputMessageReplyToMessage(replyToMsgId, null, 0, "") : null;
-        callSync(new TdApi.SendMessage(chatId, makeTopic(threadId), replyTo, null, null, content), 10000);
+        callSync(new TdApi.SendMessage(chatId, makeTopic(chatId, threadId), replyTo, null, null, content), 10000);
     }
 
     private final Map<String, Long> inlineBotIds = new ConcurrentHashMap<>();
@@ -2454,7 +3099,7 @@ public class TdLibEngine implements Client.ResultHandler {
 
     public void sendInlineBotResult(long chatId, long threadId, long queryId, String resultId) {
         try {
-            callSync(new TdApi.SendInlineQueryResultMessage(chatId, makeTopic(threadId), null, null, queryId, resultId, false), 8000);
+            callSync(new TdApi.SendInlineQueryResultMessage(chatId, makeTopic(chatId, threadId), null, null, queryId, resultId, false), 8000);
         } catch (Exception ignored) {}
     }
 
@@ -2669,7 +3314,7 @@ public class TdLibEngine implements Client.ResultHandler {
                 0,
                 false
             );
-            callSync(new TdApi.SendMessage(chatId, makeTopic(threadId), rep, null, null, content), 8000);
+            callSync(new TdApi.SendMessage(chatId, makeTopic(chatId, threadId), rep, null, null, content), 8000);
             out.put("ok", true);
         } catch (Exception ex) {
             try {
@@ -2857,7 +3502,7 @@ public class TdLibEngine implements Client.ResultHandler {
         TdApi.TextEntity[] ents = parseEntitiesJson(entitiesJson);
         TdApi.FormattedText ft = (ents != null) ? new TdApi.FormattedText(text, ents) : parseBacktickMarkdown(text);
         TdApi.InputMessageText content = new TdApi.InputMessageText(ft, null, false);
-        callSync(new TdApi.SendMessage(chatId, makeTopic(threadId), rep, null, null, content), 8000);
+        callSync(new TdApi.SendMessage(chatId, makeTopic(chatId, threadId), rep, null, null, content), 8000);
     }
 
     public File downloadTdFile(int fileId) {
@@ -2878,22 +3523,47 @@ public class TdLibEngine implements Client.ResultHandler {
                     return lf;
                 }
             }
-            TdApi.File f = (TdApi.File) callSync(new TdApi.DownloadFile(fileId, 16, 0, 0, true), 35000);
-            if (checkUnique && f != null && f.remote != null && f.remote.uniqueId != null
-                    && !f.remote.uniqueId.isEmpty() && !expectedUniqueId.equals(f.remote.uniqueId)) {
-                return null;
-            }
-            long dl = System.currentTimeMillis() + 12000;
-            while (f != null && f.local != null && !f.local.isDownloadingCompleted && System.currentTimeMillis() < dl) {
-                Thread.sleep(150);
+            TdApi.File f = (TdApi.File) callSync(new TdApi.DownloadFile(fileId, 16, 0, 0, false), 5000);
+            if (f == null) {
                 f = (TdApi.File) callSync(new TdApi.GetFile(fileId), 3000);
             }
             if (checkUnique && f != null && f.remote != null && f.remote.uniqueId != null
                     && !f.remote.uniqueId.isEmpty() && !expectedUniqueId.equals(f.remote.uniqueId)) {
                 return null;
             }
+            long startMs = System.currentTimeMillis();
+            long lastProgressMs = startMs;
+            long lastBytes = (f != null && f.local != null) ? f.local.downloadedSize : 0L;
+            long maxTotalMs = 600_000L; // up to 10 min for large files
+            long maxStallMs = 90_000L;  // abort if stalled for 90s
+            while (f != null && f.local != null && !f.local.isDownloadingCompleted) {
+                long now = System.currentTimeMillis();
+                if (now - startMs > maxTotalMs || now - lastProgressMs > maxStallMs) {
+                    break;
+                }
+                Thread.sleep(200);
+                TdApi.File upd = files.get(fileId);
+                if (upd == null || upd.local == null || !upd.local.isDownloadingCompleted) {
+                    upd = (TdApi.File) callSync(new TdApi.GetFile(fileId), 3000);
+                }
+                if (upd != null) {
+                    f = upd;
+                    if (f.local != null && f.local.downloadedSize > lastBytes) {
+                        lastBytes = f.local.downloadedSize;
+                        lastProgressMs = System.currentTimeMillis();
+                    }
+                }
+            }
+            if (checkUnique && f != null && f.remote != null && f.remote.uniqueId != null
+                    && !f.remote.uniqueId.isEmpty() && !expectedUniqueId.equals(f.remote.uniqueId)) {
+                return null;
+            }
             if (f != null && f.local != null && f.local.path != null && !f.local.path.isEmpty()) {
-                return new File(f.local.path);
+                File lf = new File(f.local.path);
+                boolean complete = f.local.isDownloadingCompleted || (f.remote != null && f.remote.isUploadingActive);
+                if (complete && lf.exists() && lf.length() > 0) {
+                    return lf;
+                }
             }
         } catch (Exception ignored) {}
         return null;
@@ -3051,6 +3721,189 @@ public class TdLibEngine implements Client.ResultHandler {
         } catch (Exception ignored) {}
     }
 
+    private String chatTypeString(TdApi.Chat ch) {
+        if (ch == null) return "private";
+        if (ch.type instanceof TdApi.ChatTypeBasicGroup) return "group";
+        if (ch.type instanceof TdApi.ChatTypeSupergroup) {
+            return ((TdApi.ChatTypeSupergroup) ch.type).isChannel ? "channel" : "supergroup";
+        }
+        return "private";
+    }
+
+    public JSONObject resolveLink(String rawUrl) {
+        JSONObject out = new JSONObject();
+        if (rawUrl == null || rawUrl.trim().isEmpty()) return out;
+        String u = rawUrl.trim();
+        if (!u.contains("://")) u = "https://" + u;
+        try {
+            android.net.Uri uri = android.net.Uri.parse(u);
+            String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.US) : "";
+            String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.US) : "";
+            if (host.startsWith("www.")) host = host.substring(4);
+
+            String username = null;
+            String inviteUrl = null;
+            String langPackId = null;
+            long directChatId = 0;
+            long directUserId = 0;
+            long postServerId = 0;
+            String startParam = uri.getQueryParameter("start");
+
+            if ("tg".equals(scheme)) {
+                if ("resolve".equals(host)) {
+                    username = uri.getQueryParameter("domain");
+                    String p = uri.getQueryParameter("post");
+                    if (p != null && p.matches("\\d+")) postServerId = Long.parseLong(p);
+                } else if ("setlanguage".equals(host)) {
+                    langPackId = uri.getQueryParameter("lang");
+                } else if ("join".equals(host)) {
+                    String inv = uri.getQueryParameter("invite");
+                    if (inv != null && !inv.isEmpty()) inviteUrl = "https://t.me/+" + inv;
+                } else if ("privatepost".equals(host)) {
+                    String ch = uri.getQueryParameter("channel");
+                    String p = uri.getQueryParameter("post");
+                    if (ch != null && ch.matches("\\d+")) directChatId = Long.parseLong("-100" + ch);
+                    if (p != null && p.matches("\\d+")) postServerId = Long.parseLong(p);
+                } else if ("user".equals(host)) {
+                    String idStr = uri.getQueryParameter("id");
+                    if (idStr != null && idStr.matches("\\d+")) directUserId = Long.parseLong(idStr);
+                } else if ("openmessage".equals(host)) {
+                    String uidStr = uri.getQueryParameter("user_id");
+                    String cidStr = uri.getQueryParameter("chat_id");
+                    String midStr = uri.getQueryParameter("message_id");
+                    if (cidStr != null && cidStr.matches("-?\\d+")) directChatId = Long.parseLong(cidStr);
+                    else if (uidStr != null && uidStr.matches("\\d+")) directUserId = Long.parseLong(uidStr);
+                    if (midStr != null && midStr.matches("\\d+")) postServerId = Long.parseLong(midStr);
+                }
+            } else if ("t.me".equals(host) || "telegram.me".equals(host) || "telegram.dog".equals(host)) {
+                java.util.List<String> segs = uri.getPathSegments();
+                if (segs != null && !segs.isEmpty()) {
+                    String seg0 = segs.get(0);
+                    if (seg0 != null && !seg0.isEmpty()) {
+                        if ("setlanguage".equalsIgnoreCase(seg0) && segs.size() >= 2) {
+                            langPackId = segs.get(1);
+                        } else if (seg0.startsWith("+") || "joinchat".equalsIgnoreCase(seg0)) {
+                            inviteUrl = "https://t.me/" + seg0 + (segs.size() > 1 ? ("/" + segs.get(1)) : "");
+                        } else if ("c".equalsIgnoreCase(seg0) && segs.size() >= 2 && segs.get(1).matches("\\d+")) {
+                            directChatId = Long.parseLong("-100" + segs.get(1));
+                            if (segs.size() >= 3 && segs.get(2).matches("\\d+")) {
+                                postServerId = Long.parseLong(segs.get(2));
+                            }
+                        } else if ("s".equalsIgnoreCase(seg0) && segs.size() >= 2) {
+                            username = segs.get(1);
+                            if (segs.size() >= 3 && segs.get(2).matches("\\d+")) {
+                                postServerId = Long.parseLong(segs.get(2));
+                            }
+                        } else if (!"addstickers".equalsIgnoreCase(seg0) && !"addemoji".equalsIgnoreCase(seg0)
+                                && !"addtheme".equalsIgnoreCase(seg0) && !"setlanguage".equalsIgnoreCase(seg0)
+                                && !"proxy".equalsIgnoreCase(seg0) && !"socks".equalsIgnoreCase(seg0)
+                                && !"iv".equalsIgnoreCase(seg0) && !"share".equalsIgnoreCase(seg0)
+                                && !"login".equalsIgnoreCase(seg0) && !"bg".equalsIgnoreCase(seg0)) {
+                            username = seg0;
+                            if (segs.size() >= 2 && segs.get(1).matches("\\d+")) {
+                                postServerId = Long.parseLong(segs.get(1));
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (langPackId != null && !langPackId.isEmpty()) {
+                try {
+                    callSync(new TdApi.SetOption("localization_target", new TdApi.OptionValueString("android")), 2000);
+                } catch (Exception ignored) {}
+                TdApi.Object res = callSync(new TdApi.GetLanguagePackInfo(langPackId), 5000);
+                if (res instanceof TdApi.LanguagePackInfo) {
+                    TdApi.LanguagePackInfo info = (TdApi.LanguagePackInfo) res;
+                    out.put("lang_pack_id", info.id);
+                    out.put("name", info.name != null ? info.name : info.id);
+                    out.put("native_name", info.nativeName != null ? info.nativeName : info.id);
+                    out.put("total_count", info.totalStringCount);
+                    out.put("translated_count", info.translatedStringCount);
+                    out.put("is_official", info.isOfficial);
+                }
+                return out;
+            }
+
+            if (inviteUrl != null) {
+                TdApi.Object res = callSync(new TdApi.CheckChatInviteLink(inviteUrl), 5000);
+                if (res instanceof TdApi.ChatInviteLinkInfo) {
+                    TdApi.ChatInviteLinkInfo info = (TdApi.ChatInviteLinkInfo) res;
+                    if (info.chatId != 0) {
+                        TdApi.Chat ch = chats.get(info.chatId);
+                        if (ch == null) ch = (TdApi.Chat) callSync(new TdApi.GetChat(info.chatId), 4000);
+                        out.put("cid", String.valueOf(info.chatId));
+                        out.put("title", info.title != null && !info.title.isEmpty() ? info.title : (ch != null ? ch.title : "Чат"));
+                        out.put("type", ch != null ? chatTypeString(ch) : "group");
+                    } else {
+                        out.put("needs_join", true);
+                        out.put("invite_url", inviteUrl);
+                        out.put("title", info.title != null ? info.title : "");
+                        out.put("member_count", info.memberCount);
+                    }
+                }
+                return out;
+            }
+
+            if (directUserId > 0) {
+                TdApi.Chat ch = (TdApi.Chat) callSync(new TdApi.CreatePrivateChat(directUserId, false), 5000);
+                if (ch != null) {
+                    out.put("cid", String.valueOf(ch.id));
+                    out.put("title", ch.title != null ? ch.title : String.valueOf(directUserId));
+                    out.put("type", chatTypeString(ch));
+                    if (postServerId > 0) out.put("jump_msg_id", postServerId * 1048576L);
+                }
+                return out;
+            }
+
+            if (directChatId != 0) {
+                TdApi.Chat ch = chats.get(directChatId);
+                if (ch == null) ch = (TdApi.Chat) callSync(new TdApi.GetChat(directChatId), 4000);
+                if (ch != null) {
+                    out.put("cid", String.valueOf(ch.id));
+                    out.put("title", ch.title != null ? ch.title : "Чат");
+                    out.put("type", chatTypeString(ch));
+                    if (postServerId > 0) out.put("jump_msg_id", postServerId * 1048576L);
+                }
+                return out;
+            }
+
+            if (username != null && !username.isEmpty()) {
+                JSONObject res = resolveUsername(username);
+                if (res != null && !res.optString("cid", "").isEmpty()) {
+                    if (postServerId > 0) res.put("jump_msg_id", postServerId * 1048576L);
+                    if (startParam != null && !startParam.isEmpty()) res.put("start_param", startParam);
+                    return res;
+                }
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    public JSONObject joinByInviteLink(String inviteUrl) {
+        JSONObject out = new JSONObject();
+        if (inviteUrl == null || inviteUrl.trim().isEmpty()) return out;
+        try {
+            TdApi.Object res = callSync(new TdApi.JoinChatByInviteLink(inviteUrl.trim()), 6000);
+            if (res instanceof TdApi.ChatJoinResultSuccess) {
+                long cid = ((TdApi.ChatJoinResultSuccess) res).chatId;
+                TdApi.Chat ch = chats.get(cid);
+                if (ch == null) ch = (TdApi.Chat) callSync(new TdApi.GetChat(cid), 4000);
+                out.put("ok", true);
+                out.put("cid", String.valueOf(cid));
+                out.put("title", ch != null && ch.title != null ? ch.title : "Чат");
+                out.put("type", chatTypeString(ch));
+            } else if (res instanceof TdApi.ChatJoinResultRequestSent) {
+                out.put("request_sent", true);
+            } else if (res instanceof TdApi.Error) {
+                out.put("error", ((TdApi.Error) res).message);
+            }
+        } catch (Exception e) {
+            try { out.put("error", e.getMessage()); } catch (Exception ignored) {}
+        }
+        return out;
+    }
+
     public JSONObject resolveUsername(String username) {
         JSONObject out = new JSONObject();
         if (username == null || username.trim().isEmpty()) return out;
@@ -3171,6 +4024,13 @@ public class TdLibEngine implements Client.ResultHandler {
             o.put("subtitle", subtitle);
             o.put("description", desc);
             o.put("muted", isChatMuted(c));
+            o.put("is_member", isChatMember(c));
+            String infoType = "private";
+            if (c != null && c.type instanceof TdApi.ChatTypeBasicGroup) infoType = "group";
+            else if (c != null && c.type instanceof TdApi.ChatTypeSupergroup) {
+                infoType = ((TdApi.ChatTypeSupergroup) c.type).isChannel ? "channel" : "supergroup";
+            }
+            o.put("type", infoType);
             o.put("members", membersArr);
         } catch (Exception ignored) {}
         return o;
@@ -3530,40 +4390,26 @@ public class TdLibEngine implements Client.ResultHandler {
         return out;
     }
 
-    public JSONObject getEmojiPacks() {
+    private volatile JSONObject cachedEmojiPacks = null;
+
+    public synchronized JSONObject getEmojiPacks() {
+        if (cachedEmojiPacks != null) return cachedEmojiPacks;
         JSONObject out = new JSONObject();
         JSONArray packs = new JSONArray();
         Set<Long> seen = new HashSet<>();
         try {
+            // Populate tgEmojiThumbMap from official AnimatedEmojies + GetAnimatedEmoji (never SearchStickers premium packs)
             try {
                 TdApi.StickerSet animSet = (TdApi.StickerSet) callSync(new TdApi.SearchStickerSet("AnimatedEmojies", false), 5000);
-                if (animSet != null && animSet.stickers != null && animSet.stickers.length > 0) {
+                if (animSet != null && animSet.stickers != null) {
                     seen.add(animSet.id);
-                    String[] catTitles = {"Смайлы", "Жесты", "Символы", "Природа", "Еда", "Разное"};
-                    JSONArray[] catItems = new JSONArray[6];
-                    String[] catThumbs = new String[6];
-                    for (int c = 0; c < 6; c++) { catItems[c] = new JSONArray(); catThumbs[c] = ""; }
                     for (TdApi.Sticker st : animSet.stickers) {
-                        if (st == null || st.sticker == null) continue;
-                        JSONObject it = buildEmojiItemJson(st);
-                        int cat = classifyEmojiCategory(st.emoji);
-                        catItems[cat].put(it);
-                        if (catThumbs[cat].isEmpty() && !it.optBoolean("tgs", false)) {
-                            catThumbs[cat] = it.optString("thumb", "");
-                        }
-                    }
-                    for (int c = 0; c < 6; c++) {
-                        if (catItems[c].length() == 0) continue;
-                        JSONObject po = new JSONObject();
-                        po.put("id", "std_" + c);
-                        po.put("title", catTitles[c]);
-                        po.put("thumb", catThumbs[c].isEmpty() ? catItems[c].optJSONObject(0).optString("thumb", "") : catThumbs[c]);
-                        po.put("items", catItems[c]);
-                        packs.put(po);
+                        if (st != null && st.sticker != null) buildEmojiItemJson(st);
                     }
                 }
             } catch (Exception ignored) {}
 
+            // Only include user's own installed custom emoji packs
             try {
                 TdApi.StickerSets inst = (TdApi.StickerSets) callSync(new TdApi.GetInstalledStickerSets(new TdApi.StickerTypeCustomEmoji()), 5000);
                 if (inst != null && inst.sets != null) {
@@ -3574,17 +4420,8 @@ public class TdLibEngine implements Client.ResultHandler {
                 }
             } catch (Exception ignored) {}
 
-            try {
-                TdApi.TrendingStickerSets tr = (TdApi.TrendingStickerSets) callSync(new TdApi.GetTrendingStickerSets(new TdApi.StickerTypeCustomEmoji(), 0, 20), 5000);
-                if (tr != null && tr.sets != null) {
-                    for (TdApi.StickerSetInfo info : tr.sets) {
-                        if (info == null || !seen.add(info.id)) continue;
-                        packs.put(buildEmojiPackHeader(info));
-                    }
-                }
-            } catch (Exception ignored) {}
-
             out.put("packs", packs);
+            cachedEmojiPacks = out;
         } catch (Exception ignored) {}
         return out;
     }
@@ -3705,8 +4542,135 @@ public class TdLibEngine implements Client.ResultHandler {
             }
             if (inf != null) {
                 TdApi.InputMessageSticker content = new TdApi.InputMessageSticker(new TdApi.InputSticker(inf, null, 512, 512), "");
-                callSync(new TdApi.SendMessage(chatId, makeTopic(threadId), null, null, null, content), 8000);
+                callSync(new TdApi.SendMessage(chatId, makeTopic(chatId, threadId), null, null, null, content), 8000);
             }
         } catch (Exception ignored) {}
+    }
+
+    private void ensureLocalizationTarget() {
+        try {
+            callSync(new TdApi.SetOption("localization_target", new TdApi.OptionValueString("android")), 2000);
+        } catch (Exception ignored) {}
+    }
+
+    public JSONObject getLanguagePacks() {
+        JSONObject out = new JSONObject();
+        JSONArray arr = new JSONArray();
+        try {
+            ensureLocalizationTarget();
+            TdApi.Object res = callSync(new TdApi.GetLocalizationTargetInfo(false), 5000);
+            if (res instanceof TdApi.LocalizationTargetInfo) {
+                TdApi.LocalizationTargetInfo info = (TdApi.LocalizationTargetInfo) res;
+                if (info.languagePacks != null) {
+                    for (TdApi.LanguagePackInfo p : info.languagePacks) {
+                        if (p == null) continue;
+                        JSONObject o = new JSONObject();
+                        o.put("id", p.id);
+                        o.put("base_id", p.baseLanguagePackId != null ? p.baseLanguagePackId : "");
+                        o.put("name", p.name != null ? p.name : p.id);
+                        o.put("native_name", p.nativeName != null ? p.nativeName : p.id);
+                        o.put("is_official", p.isOfficial);
+                        o.put("is_installed", p.isInstalled);
+                        o.put("total_count", p.totalStringCount);
+                        o.put("translated_count", p.translatedStringCount);
+                        arr.put(o);
+                    }
+                }
+            }
+            out.put("ok", true);
+            out.put("packs", arr);
+        } catch (Exception e) {
+            try { out.put("ok", false); out.put("packs", arr); } catch (Exception ignored) {}
+        }
+        return out;
+    }
+
+    private void putPackStringsIntoJson(String packId, JSONObject dst) {
+        if (packId == null || packId.isEmpty()) return;
+        try {
+            TdApi.Object res = callSync(new TdApi.GetLanguagePackStrings(packId, new String[0]), 6000);
+            if (res instanceof TdApi.LanguagePackStrings) {
+                TdApi.LanguagePackStrings lps = (TdApi.LanguagePackStrings) res;
+                if (lps.strings != null) {
+                    for (TdApi.LanguagePackString s : lps.strings) {
+                        if (s == null || s.key == null || s.value == null) continue;
+                        String val = null;
+                        if (s.value instanceof TdApi.LanguagePackStringValueOrdinary) {
+                            val = ((TdApi.LanguagePackStringValueOrdinary) s.value).value;
+                        } else if (s.value instanceof TdApi.LanguagePackStringValuePluralized) {
+                            TdApi.LanguagePackStringValuePluralized pl = (TdApi.LanguagePackStringValuePluralized) s.value;
+                            val = (pl.otherValue != null && !pl.otherValue.isEmpty()) ? pl.otherValue
+                                : ((pl.fewValue != null && !pl.fewValue.isEmpty()) ? pl.fewValue : pl.oneValue);
+                        }
+                        if (val != null && !val.isEmpty()) {
+                            dst.put(s.key, val);
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    public JSONObject applyLanguagePack(String packId) {
+        JSONObject out = new JSONObject();
+        try {
+            if (packId == null || packId.trim().isEmpty()) {
+                out.put("ok", false);
+                return out;
+            }
+            packId = packId.trim();
+            if (packId.contains("setlanguage/")) {
+                packId = packId.substring(packId.indexOf("setlanguage/") + "setlanguage/".length());
+                int q = packId.indexOf('?');
+                if (q >= 0) packId = packId.substring(0, q);
+                int sl = packId.indexOf('/');
+                if (sl >= 0) packId = packId.substring(0, sl);
+            } else if (packId.contains("lang=")) {
+                packId = packId.substring(packId.indexOf("lang=") + 5);
+                int amp = packId.indexOf('&');
+                if (amp >= 0) packId = packId.substring(0, amp);
+            }
+            ensureLocalizationTarget();
+            TdApi.Object infoObj = callSync(new TdApi.GetLanguagePackInfo(packId), 5000);
+            if (!(infoObj instanceof TdApi.LanguagePackInfo)) {
+                out.put("ok", false);
+                return out;
+            }
+            TdApi.LanguagePackInfo info = (TdApi.LanguagePackInfo) infoObj;
+            if (!info.isOfficial && !info.isInstalled) {
+                callSync(new TdApi.AddCustomServerLanguagePack(info.id), 4000);
+            }
+            callSync(new TdApi.SynchronizeLanguagePack(info.id), 5000);
+            callSync(new TdApi.SetOption("language_pack_id", new TdApi.OptionValueString(info.id)), 3000);
+
+            JSONObject stringsMap = new JSONObject();
+            if (info.baseLanguagePackId != null && !info.baseLanguagePackId.isEmpty()) {
+                putPackStringsIntoJson(info.baseLanguagePackId, stringsMap);
+            }
+            putPackStringsIntoJson(info.id, stringsMap);
+
+            out.put("ok", true);
+            out.put("id", info.id);
+            out.put("base_id", info.baseLanguagePackId != null ? info.baseLanguagePackId : "");
+            out.put("name", info.name != null ? info.name : info.id);
+            out.put("native_name", info.nativeName != null ? info.nativeName : info.id);
+            out.put("strings", stringsMap);
+        } catch (Exception e) {
+            try { out.put("ok", false); } catch (Exception ignored) {}
+        }
+        return out;
+    }
+
+    public JSONObject deleteLanguagePack(String packId) {
+        JSONObject out = new JSONObject();
+        try {
+            if (packId != null && !packId.isEmpty()) {
+                callSync(new TdApi.DeleteLanguagePack(packId), 4000);
+            }
+            out.put("ok", true);
+        } catch (Exception e) {
+            try { out.put("ok", false); } catch (Exception ignored) {}
+        }
+        return out;
     }
 }

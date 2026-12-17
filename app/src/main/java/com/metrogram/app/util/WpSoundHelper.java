@@ -2,13 +2,18 @@ package com.metrogram.app.util;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.res.AssetFileDescriptor;
+import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.media.Ringtone;
 import android.media.RingtoneManager;
+import android.media.SoundPool;
 import android.net.Uri;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.util.HashMap;
+import java.util.HashSet;
 
 public class WpSoundHelper {
     private static final String PREFS = "metrogram_prefs";
@@ -53,6 +58,73 @@ public class WpSoundHelper {
     public static void setNotificationsEnabled(Context c, boolean en) {
         c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("notif_enabled", en).apply();
     }
+
+    public static boolean isUiSoundsEnabled(Context c) {
+        return c == null || c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("ui_sounds_enabled", true);
+    }
+
+    public static void setUiSoundsEnabled(Context c, boolean en) {
+        if (c != null) c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("ui_sounds_enabled", en).apply();
+    }
+
+    private static SoundPool uiPool;
+    private static final HashMap<String, Integer> uiSoundIds = new HashMap<>();
+    private static final HashSet<Integer> uiLoadedIds = new HashSet<>();
+    private static final HashSet<Integer> uiPendingPlay = new HashSet<>();
+
+    private static synchronized void ensureUiPool() {
+        if (uiPool != null) return;
+        AudioAttributes attrs = new AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build();
+        uiPool = new SoundPool.Builder().setMaxStreams(4).setAudioAttributes(attrs).build();
+        uiPool.setOnLoadCompleteListener((sp, sampleId, status) -> {
+            synchronized (WpSoundHelper.class) {
+                if (status == 0) {
+                    uiLoadedIds.add(sampleId);
+                    if (uiPendingPlay.remove(sampleId)) {
+                        sp.play(sampleId, 0.55f, 0.55f, 1, 0, 1.0f);
+                    }
+                } else {
+                    uiPendingPlay.remove(sampleId);
+                }
+            }
+        });
+    }
+
+    private static void playUiWav(Context c, String name) {
+        if (c == null || !isUiSoundsEnabled(c) || !isRingerNormal(c) || "silent".equals(getSelectedSound(c))) return;
+        try {
+            ensureUiPool();
+            synchronized (WpSoundHelper.class) {
+                Integer sid = uiSoundIds.get(name);
+                if (sid != null) {
+                    if (uiLoadedIds.contains(sid)) {
+                        uiPool.play(sid, 0.55f, 0.55f, 1, 0, 1.0f);
+                    } else {
+                        uiPendingPlay.add(sid);
+                    }
+                    return;
+                }
+                AssetFileDescriptor afd = c.getAssets().openFd("sounds/" + name + ".wav");
+                int newId = uiPool.load(afd, 1);
+                afd.close();
+                if (newId > 0) {
+                    uiSoundIds.put(name, newId);
+                    uiPendingPlay.add(newId);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    public static void playUiSelect(Context c) { playUiWav(c, "select"); }
+    public static void playUiActivate(Context c) { playUiWav(c, "activate"); }
+    public static void playUiConfirm(Context c) { playUiWav(c, "confirm"); }
+    public static void playUiReject(Context c) { playUiWav(c, "reject"); }
+    public static void playUiOpen(Context c) { playUiWav(c, "open"); }
+    public static void playUiClose(Context c) { playUiWav(c, "close"); }
+    public static void playUiToggle(Context c, boolean on) { playUiWav(c, on ? "toggle-on" : "toggle-off"); }
 
     public static String getSelectedSound(Context c) {
         return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("notif_sound", "wp8_alert");

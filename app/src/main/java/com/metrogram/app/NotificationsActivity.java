@@ -58,6 +58,12 @@ public class NotificationsActivity extends SwipeBackActivity {
         mentionToggle.setOnCheckedChangeListener((b, checked) -> WpSoundHelper.setNotifyOnMentionInMuted(this, checked));
         body.addView(mentionToggle);
 
+        MetroToggleSwitch uiSoundsToggle = new MetroToggleSwitch(this, Strings.isEn(this) ? "UI interaction sounds" : "Звуки интерфейса");
+        uiSoundsToggle.setTextSize(ThemeManager.sp(this, 15));
+        uiSoundsToggle.setChecked(WpSoundHelper.isUiSoundsEnabled(this));
+        uiSoundsToggle.setOnCheckedChangeListener((b, checked) -> WpSoundHelper.setUiSoundsEnabled(this, checked));
+        body.addView(uiSoundsToggle);
+
         TextView sub = new TextView(this);
         sub.setText(Strings.get(this, "notif_sound_hdr"));
         sub.setTextSize(12);

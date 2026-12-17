@@ -17,6 +17,7 @@ public class SwipeBackActivity extends Activity {
     private View swipeRootView, swipeDimView;
     private ImageView swipeClearIv, swipeBackdropIv;
     private boolean backdropPopped = false;
+    private ThemeManager.BackdropPair myBackdrop = null;
     private boolean finishedBySwipe = false;
     private boolean turnstileClosing = false;
     private boolean launchingChild = false;
@@ -71,6 +72,7 @@ public class SwipeBackActivity extends Activity {
         FrameLayout wrap = new FrameLayout(this);
         wrap.setBackgroundColor(ThemeManager.bgColor(this));
         ThemeManager.BackdropPair bp = ThemeManager.peekBackdropPair();
+        myBackdrop = bp;
 
         swipeClearIv = new ImageView(this);
         swipeClearIv.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -110,7 +112,7 @@ public class SwipeBackActivity extends Activity {
     }
 
     private void collectTurnstileTargets(View root, java.util.List<View> out, int depth) {
-        if (root == null || out.size() >= 24) return;
+        if (root == null || out.size() >= 32) return;
         ViewGroup pb = getPersistentBottomBar();
         if (pb != null && root == pb) return;
         if (root instanceof android.widget.ScrollView) {
@@ -130,7 +132,7 @@ public class SwipeBackActivity extends Activity {
                 collectTurnstileTargets(vg.getChildAt(0), out, depth + 1);
                 return;
             }
-            for (int i = 0; i < cnt && out.size() < 24; i++) {
+            for (int i = 0; i < cnt && out.size() < 32; i++) {
                 View ch = vg.getChildAt(i);
                 if (ch.getVisibility() != View.VISIBLE) continue;
                 if (pb != null && ch == pb) continue;
@@ -254,7 +256,7 @@ public class SwipeBackActivity extends Activity {
                     if (swipeClearIv != null) swipeClearIv.animate().cancel();
                     if (swipeBackdropIv != null) swipeBackdropIv.animate().cancel();
                     if (swipeDimView != null) swipeDimView.animate().cancel();
-                    ThemeManager.BackdropPair bp = ThemeManager.peekBackdropPair();
+                    ThemeManager.BackdropPair bp = (myBackdrop != null && myBackdrop.blurred != null && !myBackdrop.blurred.isRecycled()) ? myBackdrop : ThemeManager.peekBackdropPair();
                     if (bp != null) {
                         if (swipeClearIv != null) { swipeClearIv.setImageBitmap(bp.sharp); swipeClearIv.setAlpha(1f); swipeClearIv.setVisibility(View.VISIBLE); }
                         if (swipeBackdropIv != null) { swipeBackdropIv.setImageBitmap(bp.blurred); swipeBackdropIv.setAlpha(1f); swipeBackdropIv.setVisibility(View.VISIBLE); }
@@ -285,7 +287,7 @@ public class SwipeBackActivity extends Activity {
                         if (swipeBackdropIv != null) swipeBackdropIv.animate().translationX(0).alpha(0f).setDuration(160).start();
                         if (swipeDimView != null) swipeDimView.animate().alpha(0f).setDuration(160).start();
                         content.animate().translationX(sw).setDuration(160).withEndAction(() -> {
-                            if (!backdropPopped) { backdropPopped = true; ThemeManager.popBackdrop(); }
+                            if (!backdropPopped) { backdropPopped = true; ThemeManager.removeBackdrop(myBackdrop); }
                             finish();
                             overridePendingTransition(0, 0);
                         }).start();
@@ -348,6 +350,7 @@ public class SwipeBackActivity extends Activity {
                 if (pb != null && !ThemeManager.isLegacyAnimations(this)) {
                     turnstileClosing = true;
                     MetroTurnstile.animateBarButtonsOut(pb, () -> {
+                        ensureMainBehindIfTaskRoot();
                         SwipeBackActivity.super.finish();
                         overridePendingTransition(0, 0);
                     });
@@ -362,14 +365,30 @@ public class SwipeBackActivity extends Activity {
                 collectTurnstileTargets(swipeRootView, targets);
                 if (targets.isEmpty()) targets.add(swipeRootView);
                 MetroTurnstile.playExit(targets, () -> {
-                    SwipeBackActivity.super.finish();
+                    ensureMainBehindIfTaskRoot();
+                        SwipeBackActivity.super.finish();
                     overridePendingTransition(0, 0);
                 });
                 return;
             }
         }
+        ensureMainBehindIfTaskRoot();
         super.finish();
         overridePendingTransition(0, 0);
+    }
+
+    private void ensureMainBehindIfTaskRoot() {
+        Object self = this;
+        if (getParent() == null && isTaskRoot() && !(self instanceof com.metrogram.app.MainActivity)
+                && !(self instanceof com.metrogram.app.SplashActivity)
+                && !(self instanceof com.metrogram.app.AuthActivity)
+                && !(self instanceof com.metrogram.app.WelcomeLangActivity)) {
+            try {
+                android.content.Intent mIt = new android.content.Intent(this, com.metrogram.app.MainActivity.class);
+                mIt.addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                startActivity(mIt);
+            } catch (Exception ignored) {}
+        }
     }
 
     @Override
@@ -377,7 +396,7 @@ public class SwipeBackActivity extends Activity {
         if (isFinishing()) {
             if (!backdropPopped) {
                 backdropPopped = true;
-                ThemeManager.popBackdrop();
+                ThemeManager.removeBackdrop(myBackdrop);
             }
             if (swipeClearIv != null) swipeClearIv.setImageDrawable(null);
             if (swipeBackdropIv != null) swipeBackdropIv.setImageDrawable(null);

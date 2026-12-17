@@ -26,6 +26,7 @@ import com.metrogram.app.ui.MetroCircleButton;
 import com.metrogram.app.ui.MetroPivotView;
 import com.metrogram.app.ui.Win10DotsLoaderView;
 import com.metrogram.app.util.Strings;
+import com.metrogram.app.util.NicknameFontHelper;
 import com.metrogram.app.util.ThemeManager;
 import com.metrogram.app.util.WpSoundHelper;
 import org.json.JSONArray;
@@ -61,7 +62,7 @@ public class MainActivity extends Activity {
     private boolean selectMode = false;
     private final Set<String> selectedIds = new HashSet<>();
 
-    private MetroCircleButton btnSearch, btnActionDynamic, btnCreate;
+    private MetroCircleButton btnSearch, btnActionDynamic, btnCreate, btnArchive;
     private LinearLayout bottomBar, bottomNormalRow, bottomSelectRow;
     private boolean launchingChild = false;
     private boolean lastSelectModeUi = false;
@@ -90,6 +91,7 @@ public class MainActivity extends Activity {
     private TextView myProfName, myProfSub, myProfBio;
     private boolean profLoaded = false;
 
+    private final com.metrogram.app.net.TdLibEngine.ConnectionStateListener connListener = state -> runOnUiThread(this::updateHomeConnTitle);
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable pollTask = new Runnable() {
         @Override
@@ -109,8 +111,9 @@ public class MainActivity extends Activity {
         if (!ThemeManager.isTablet(this)) {
             setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         }
+        Strings.init(this);
         com.metrogram.app.net.TdLibEngine.isEnglish = Strings.isEn(this);
-        lastThemeKey = ThemeManager.isLight(this) + ":" + ThemeManager.getAccentHex(this) + ":" + ThemeManager.getLang(this) + ":" + ThemeManager.getUiScale(this);
+        lastThemeKey = ThemeManager.isLight(this) + ":" + ThemeManager.getAccentHex(this) + ":" + ThemeManager.getLang(this) + ":" + ThemeManager.getCustomLangId(this) + ":" + ThemeManager.getUiScale(this);
         com.metrogram.app.net.LocalServerManager.ensureStarted(this);
         buildUi();
         handleIncomingShareIntent(getIntent());
@@ -152,13 +155,16 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        String curKey = ThemeManager.isLight(this) + ":" + ThemeManager.getAccentHex(this) + ":" + ThemeManager.getLang(this) + ":" + ThemeManager.getUiScale(this);
+        String curKey = ThemeManager.isLight(this) + ":" + ThemeManager.getAccentHex(this) + ":" + ThemeManager.getLang(this) + ":" + ThemeManager.getCustomLangId(this) + ":" + ThemeManager.getUiScale(this);
         if (!curKey.equals(lastThemeKey)) {
             recreate();
             return;
         }
         launchingChild = false;
         ThemeManager.applyWindowBars(this);
+        com.metrogram.app.net.TdLibEngine td = com.metrogram.app.net.TdLibEngine.getIfCreated();
+        if (td != null) td.addConnectionListener(connListener);
+        updateHomeConnTitle();
         com.metrogram.app.util.UpdateChecker.onResume(this);
         boolean fromSwipe = ThemeManager.returningFromSwipe;
         ThemeManager.returningFromSwipe = false;
@@ -225,6 +231,8 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        com.metrogram.app.net.TdLibEngine td = com.metrogram.app.net.TdLibEngine.getIfCreated();
+        if (td != null) td.removeConnectionListener(connListener);
         handler.removeCallbacks(pollTask);
         if (localActMgr != null) {
             try { localActMgr.dispatchPause(isFinishing()); } catch (Exception ignored) {}
@@ -289,22 +297,25 @@ public class MainActivity extends Activity {
         LinearLayout header = new LinearLayout(this);
         header.setId(ThemeManager.genId());
         header.setOrientation(LinearLayout.VERTICAL);
-        header.setPadding(ThemeManager.dp(this, 16), ThemeManager.dp(this, 10), ThemeManager.dp(this, 12), 0);
+        header.setPadding(0, ThemeManager.dp(this, 10), 0, 0);
 
         TextView appTitle = new TextView(this);
         appTitleTv = appTitle;
         appTitle.setText("TELEGRAM");
-        appTitle.setTextSize(ThemeManager.sp(this, 12));
-        if (android.os.Build.VERSION.SDK_INT >= 21) appTitle.setLetterSpacing(0.18f);
+        appTitle.setTextSize(ThemeManager.sp(this, 13));
+        appTitle.setTypeface(ThemeManager.semiboldTypeface());
+        if (android.os.Build.VERSION.SDK_INT >= 21) appTitle.setLetterSpacing(0f);
         appTitle.setTextColor(ThemeManager.subTextColor(this));
+        appTitle.setPadding(ThemeManager.dp(this, 16), 0, ThemeManager.dp(this, 12), 0);
         header.addView(appTitle);
+        updateHomeConnTitle();
 
         // Панель мультивыбора
         selectionBar = new LinearLayout(this);
         selectionBar.setOrientation(LinearLayout.HORIZONTAL);
         selectionBar.setGravity(Gravity.CENTER_VERTICAL);
         selectionBar.setVisibility(View.GONE);
-        selectionBar.setPadding(0, ThemeManager.dp(this, 6), 0, 0);
+        selectionBar.setPadding(ThemeManager.dp(this, 16), ThemeManager.dp(this, 6), ThemeManager.dp(this, 12), 0);
 
         selCountTv = new TextView(this);
         selCountTv.setTextSize(ThemeManager.sp(this, 22));
@@ -334,11 +345,15 @@ public class MainActivity extends Activity {
         shareBanner.addView(shareCancelTv);
         LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(-1, -2);
         sblp.topMargin = ThemeManager.dp(this, 6);
+        sblp.leftMargin = ThemeManager.dp(this, 16);
+        sblp.rightMargin = ThemeManager.dp(this, 12);
         header.addView(shareBanner, sblp);
 
         pivotHeaderScroll = new HorizontalScrollView(this);
         pivotHeaderScroll.setHorizontalScrollBarEnabled(false);
         pivotHeaderScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        pivotHeaderScroll.setClipToPadding(false);
+        pivotHeaderScroll.setPadding(ThemeManager.dp(this, 16), 0, ThemeManager.dp(this, 12), 0);
 
         pivotHeaderRow = new LinearLayout(this);
         pivotHeaderRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -347,11 +362,11 @@ public class MainActivity extends Activity {
             final int idx = i;
             TextView tv = new TextView(this);
             tv.setText(Strings.get(this, keys[i]));
-            tv.setTextSize(ThemeManager.sp(this, 32));
+            tv.setTextSize(ThemeManager.sp(this, 42));
             tv.setSingleLine(true);
             tv.setMaxLines(1);
             tv.setTypeface(ThemeManager.lightTypeface());
-            tv.setPadding(0, 0, ThemeManager.dp(this, 20), 0);
+            tv.setPadding(0, 0, ThemeManager.dp(this, 15), 0);
             tv.setOnClickListener(v -> pivotView.setCurrentPage(idx, true));
             tabHeaders[i] = tv;
             pivotHeaderRow.addView(tv, new LinearLayout.LayoutParams(-2, -2));
@@ -360,9 +375,11 @@ public class MainActivity extends Activity {
         int sw = getResources().getDisplayMetrics().widthPixels;
         pivotHeaderRow.addView(tailSpacer, new LinearLayout.LayoutParams(sw, 1));
         pivotHeaderScroll.addView(pivotHeaderRow, new ViewGroup.LayoutParams(-2, -2));
-        header.addView(pivotHeaderScroll, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams phlp = new LinearLayout.LayoutParams(-1, -2);
+        phlp.topMargin = ThemeManager.dp(this, 6);
+        header.addView(pivotHeaderScroll, phlp);
 
-        header.setPadding(ThemeManager.dp(this, 16), ThemeManager.dp(this, 10), ThemeManager.dp(this, 12), ThemeManager.dp(this, 6));
+        header.setPadding(0, ThemeManager.dp(this, 10), 0, ThemeManager.dp(this, 12));
         RelativeLayout.LayoutParams hlp = new RelativeLayout.LayoutParams(-1, -2);
         hlp.addRule(RelativeLayout.ALIGN_PARENT_TOP);
         root.addView(header, hlp);
@@ -382,23 +399,30 @@ public class MainActivity extends Activity {
         btnSearch = new MetroCircleButton(this, MetroCircleButton.IconType.SEARCH);
         btnSearch.setOnClickListener(v -> startActivity(new Intent(this, GlobalSearchActivity.class)));
         LinearLayout.LayoutParams blp1 = new LinearLayout.LayoutParams(bSz, bSz);
-        blp1.leftMargin = ThemeManager.dp(this, 12);
-        blp1.rightMargin = ThemeManager.dp(this, 12);
-
-        btnActionDynamic = new MetroCircleButton(this, MetroCircleButton.IconType.SELECT);
-        btnActionDynamic.setOnClickListener(v -> onDynamicBottomClick());
-        LinearLayout.LayoutParams blp2 = new LinearLayout.LayoutParams(bSz, bSz);
-        blp2.leftMargin = ThemeManager.dp(this, 12);
-        blp2.rightMargin = ThemeManager.dp(this, 12);
+        blp1.leftMargin = ThemeManager.dp(this, 10);
+        blp1.rightMargin = ThemeManager.dp(this, 10);
 
         btnCreate = new MetroCircleButton(this, MetroCircleButton.IconType.ADD);
         btnCreate.setOnClickListener(v -> startActivity(new Intent(this, CreateChatActivity.class)));
         LinearLayout.LayoutParams blp3 = new LinearLayout.LayoutParams(bSz, bSz);
-        blp3.leftMargin = ThemeManager.dp(this, 12);
-        blp3.rightMargin = ThemeManager.dp(this, 12);
+        blp3.leftMargin = ThemeManager.dp(this, 10);
+        blp3.rightMargin = ThemeManager.dp(this, 10);
+
+        btnArchive = new MetroCircleButton(this, MetroCircleButton.IconType.ARCHIVE);
+        btnArchive.setOnClickListener(v -> startActivity(new Intent(this, ArchiveActivity.class)));
+        LinearLayout.LayoutParams blp4 = new LinearLayout.LayoutParams(bSz, bSz);
+        blp4.leftMargin = ThemeManager.dp(this, 10);
+        blp4.rightMargin = ThemeManager.dp(this, 10);
+
+        btnActionDynamic = new MetroCircleButton(this, MetroCircleButton.IconType.SELECT);
+        btnActionDynamic.setOnClickListener(v -> onDynamicBottomClick());
+        LinearLayout.LayoutParams blp2 = new LinearLayout.LayoutParams(bSz, bSz);
+        blp2.leftMargin = ThemeManager.dp(this, 10);
+        blp2.rightMargin = ThemeManager.dp(this, 10);
 
         bottomNormalRow.addView(btnSearch, blp1);
         bottomNormalRow.addView(btnCreate, blp3);
+        bottomNormalRow.addView(btnArchive, blp4);
         bottomNormalRow.addView(btnActionDynamic, blp2);
         bottomBar.addView(bottomNormalRow, new LinearLayout.LayoutParams(-1, -1));
 
@@ -407,6 +431,7 @@ public class MainActivity extends Activity {
         bottomSelectRow.setGravity(Gravity.CENTER);
         bottomSelectRow.setVisibility(View.GONE);
         bottomSelectRow.addView(makeSelIconBtn(MetroCircleButton.IconType.PIN, v -> batchAction("/batch_pin_chats")));
+        bottomSelectRow.addView(makeSelIconBtn(MetroCircleButton.IconType.ARCHIVE, v -> batchAction("/batch_archive_chats")));
         bottomSelectRow.addView(makeSelIconBtn(MetroCircleButton.IconType.MARK_READ, v -> batchAction("/batch_read_chats")));
         bottomSelectRow.addView(makeSelIconBtn(MetroCircleButton.IconType.DELETE, v -> confirmDeleteBatch()));
         bottomSelectRow.addView(makeSelIconBtn(MetroCircleButton.IconType.CLOSE, v -> exitSelectMode()));
@@ -563,7 +588,7 @@ public class MainActivity extends Activity {
         t1.setTextColor(ThemeManager.getAccentColor(this));
         t1.setGravity(Gravity.CENTER);
         TextView t2 = new TextView(this);
-        t2.setText(Strings.isEn(this) ? "Select a chat to start messaging" : "Выберите чат слева");
+        t2.setText(Strings.get(this, "select_chat_hint"));
         t2.setTextSize(15);
         t2.setTextColor(ThemeManager.subTextColor(this));
         t2.setGravity(Gravity.CENTER);
@@ -727,8 +752,8 @@ public class MainActivity extends Activity {
             v -> startActivity(new Intent(this, ChatSettingsActivity.class))));
         box.addView(makeSettingRow(Strings.get(this, "notifications"), WpSoundHelper.getSelectedSoundLabel(this),
             v -> startActivity(new Intent(this, NotificationsActivity.class))));
-        box.addView(makeSettingRow(Strings.get(this, "language"), "en".equals(ThemeManager.getLang(this)) ? "English" : "Русский",
-            v -> { Intent it = new Intent(this, WelcomeLangActivity.class); it.putExtra("from_settings", true); startActivity(it); }));
+        box.addView(makeSettingRow(Strings.get(this, "language"), ThemeManager.getLangDisplayName(this),
+            v -> startActivity(new Intent(this, LanguageActivity.class))));
         box.addView(makeSettingRow(Strings.get(this, "storage"), Strings.get(this, "storage_sub"),
             v -> startActivity(new Intent(this, StorageActivity.class))));
         box.addView(makeSettingRow(Strings.get(this, "accounts"), Strings.get(this, "accounts_sub"),
@@ -837,8 +862,27 @@ public class MainActivity extends Activity {
             : "Разрешает поворот экрана и двухпанельный интерфейс планшета в горизонтальном режиме на телефонах.");
         tabHint.setTextSize(13);
         tabHint.setTextColor(ThemeManager.subTextColor(this));
-        tabHint.setPadding(0, ThemeManager.dp(this, 6), 0, 0);
+        tabHint.setPadding(0, ThemeManager.dp(this, 6), 0, ThemeManager.dp(this, 14));
         wrap.addView(tabHint);
+
+        com.metrogram.app.ui.MetroToggleSwitch preToggle = new com.metrogram.app.ui.MetroToggleSwitch(
+            this, en ? "Pre-release updates" : "Pre-release обновления");
+        preToggle.setTextSize(17);
+        preToggle.setChecked(ThemeManager.isIncludePrereleaseUpdates(this));
+        preToggle.setOnCheckedChangeListener((b, checked) -> {
+            ThemeManager.setIncludePrereleaseUpdates(this, checked);
+            com.metrogram.app.util.UpdateChecker.resetAutoCheckCooldown();
+        });
+        wrap.addView(preToggle);
+
+        TextView preHint = new TextView(this);
+        preHint.setText(en
+            ? "Check and download pre-release versions from GitHub."
+            : "Проверять и скачивать pre-release версии с GitHub.");
+        preHint.setTextSize(13);
+        preHint.setTextColor(ThemeManager.subTextColor(this));
+        preHint.setPadding(0, ThemeManager.dp(this, 6), 0, 0);
+        wrap.addView(preHint);
 
         ThemeManager.alert(this)
             .setTitle(en ? "Secret Settings" : "Секретные настройки")
@@ -931,11 +975,11 @@ public class MainActivity extends Activity {
 
     private void showCreateChatDialog() {
         String[] opts = {
-            Strings.isEn(this) ? "New Group" : "Создать группу",
-            Strings.isEn(this) ? "New Channel" : "Создать канал"
+            Strings.get(this, "new_group"),
+            Strings.get(this, "new_channel")
         };
         ThemeManager.alert(this)
-            .setTitle(Strings.isEn(this) ? "Create" : "Создать")
+            .setTitle(Strings.get(this, "create_word"))
             .setItems(opts, (d, which) -> {
                 final boolean isChan = (which == 1);
                 LinearLayout box = new LinearLayout(this);
@@ -951,7 +995,7 @@ public class MainActivity extends Activity {
                 ThemeManager.alert(this)
                     .setTitle(opts[which])
                     .setView(box)
-                    .setPositiveButton(Strings.isEn(this) ? "Create" : "Создать", (d2, w2) -> {
+                    .setPositiveButton(Strings.get(this, "create_word"), (d2, w2) -> {
                         String t = titleInp.getText().toString().trim();
                         String desc = descInp.getText().toString().trim();
                         if (t.isEmpty()) return;
@@ -1096,6 +1140,7 @@ public class MainActivity extends Activity {
         if (bottomBar != null) bottomBar.setBackgroundColor(ThemeManager.barColor(this));
         btnSearch.refreshTheme();
         if (btnCreate != null) btnCreate.refreshTheme();
+        if (btnArchive != null) btnArchive.refreshTheme();
         btnActionDynamic.refreshTheme();
         if (bottomSelectRow != null) {
             for (int i = 0; i < bottomSelectRow.getChildCount(); i++) {
@@ -1117,7 +1162,26 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void updateHomeConnTitle() {
+        if (appTitleTv == null) return;
+        if (ThemeManager.isDemoMode(this)) {
+            appTitleTv.setText("TELEGRAM");
+            appTitleTv.setTextColor(ThemeManager.subTextColor(this));
+            return;
+        }
+        com.metrogram.app.net.TdLibEngine td = com.metrogram.app.net.TdLibEngine.getIfCreated();
+        String st = td != null ? td.getConnectionStatusText(true) : "";
+        if (!st.isEmpty()) {
+            appTitleTv.setText(st);
+            appTitleTv.setTextColor(ThemeManager.getAccentColor(this));
+        } else {
+            appTitleTv.setText("TELEGRAM");
+            appTitleTv.setTextColor(ThemeManager.subTextColor(this));
+        }
+    }
+
     private void applyHomeJson(JSONObject json) {
+        updateHomeConnTitle();
         String sig = json.toString();
         if (sig.equals(lastHomeSignature)) return;
         lastHomeSignature = sig;
@@ -1167,7 +1231,7 @@ public class MainActivity extends Activity {
             it.muted = o.optBoolean("muted", false);
             it.isSaved = o.optBoolean("is_saved", false);
             if (it.isSaved) {
-                it.title = Strings.isEn(this) ? "Saved Messages" : "Избранное";
+                it.title = Strings.get(this, "saved_messages");
                 if (it.preview == null || it.preview.isEmpty()) {
                     it.preview = Strings.isEn(this) ? "Saved messages" : "Сохранённые сообщения";
                 }
@@ -1196,7 +1260,9 @@ public class MainActivity extends Activity {
                 String bio = json.optString("bio", "");
                 String uid = json.optString("id", "");
                 myUid = uid;
-                myProfName.setText((fn + " " + ln).trim());
+                String fullNm = (fn + " " + ln).trim();
+                com.metrogram.app.util.AppleEmojiCatalog.applyEmojiSpans(this, myProfName, NicknameFontHelper.format(this, fullNm), ThemeManager.dp(this, 22), ChatActivity.getTgEmojiMap());
+                myProfAvatar.setImageBitmap(ThemeManager.makeInitialAvatarBitmap(this, uid, fullNm, 84));
                 myProfSub.setText(!un.isEmpty() ? "@" + un : "ID: " + uid);
                 myProfBio.setText(bio.isEmpty() ? "—" : bio);
                 if (!uid.isEmpty()) {
@@ -1354,13 +1420,13 @@ public class MainActivity extends Activity {
 
             ChatItem it = data.get(pos);
             int accent = ThemeManager.getAccentColor(MainActivity.this);
-            h.title.setText(it.title);
+            com.metrogram.app.util.AppleEmojiCatalog.applyEmojiSpans(MainActivity.this, h.title, NicknameFontHelper.format(MainActivity.this, it.title), ThemeManager.dp(MainActivity.this, 18), ChatActivity.getTgEmojiMap());
             h.title.setTextColor(ThemeManager.textColor(MainActivity.this));
-            h.prev.setText(it.preview);
+            com.metrogram.app.util.AppleEmojiCatalog.applyEmojiSpans(MainActivity.this, h.prev, it.preview, ThemeManager.dp(MainActivity.this, 15), ChatActivity.getTgEmojiMap());
             h.prev.setTextColor(accent);
             h.av.setBackgroundColor(accent);
             if (!it.cid.equals(h.av.getTag())) {
-                h.av.setImageBitmap(null);
+                h.av.setImageBitmap(ThemeManager.makeInitialAvatarBitmap(MainActivity.this, it.cid, it.title, 50));
                 h.av.setTag(it.cid);
             }
 
@@ -1396,7 +1462,7 @@ public class MainActivity extends Activity {
             if (it.isSaved) {
                 h.av.setImageBitmap(getSavedBookmarkBitmap(ThemeManager.dp(MainActivity.this, 50)));
             } else if (it.cid != null && it.cid.startsWith("demo_")) {
-                h.av.setImageDrawable(null);
+                h.av.setImageBitmap(ThemeManager.makeInitialAvatarBitmap(MainActivity.this, it.cid, it.title, 50));
             } else {
                 final String cidSnap = it.cid;
                 ApiClient.loadImage(MainActivity.this, "/avatar?id=" + ApiClient.enc(cidSnap), true, bmp -> {
@@ -1518,6 +1584,14 @@ public class MainActivity extends Activity {
     private void handleIncomingShareIntent(Intent intent) {
         if (intent == null) return;
         String action = intent.getAction();
+        if (Intent.ACTION_VIEW.equals(action)) {
+            String url = intent.getDataString();
+            if (url != null && !url.isEmpty() && com.metrogram.app.util.DeepLinkHelper.isTelegramLink(url)) {
+                intent.setData(null);
+                com.metrogram.app.util.DeepLinkHelper.openTelegramLink(this, url, false);
+            }
+            return;
+        }
         if (!Intent.ACTION_SEND.equals(action) && !Intent.ACTION_SEND_MULTIPLE.equals(action)) return;
         clearPendingShare();
         String txt = intent.getStringExtra(Intent.EXTRA_TEXT);

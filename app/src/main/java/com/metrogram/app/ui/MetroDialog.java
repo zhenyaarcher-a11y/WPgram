@@ -19,6 +19,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import com.metrogram.app.util.ThemeManager;
+import com.metrogram.app.util.WpSoundHelper;
 
 /**
  * Windows Phone 8 Metro top-anchored notification/confirmation banner dialog.
@@ -48,6 +49,7 @@ public class MetroDialog extends Dialog implements DialogInterface {
     @Override
     public void show() {
         super.show();
+        WpSoundHelper.playUiOpen(getContext());
         if (banner != null) {
             banner.post(() -> {
                 int h = banner.getHeight();
@@ -170,6 +172,7 @@ public class MetroDialog extends Dialog implements DialogInterface {
                     row.setTextColor(txtCol);
                     row.setPadding(ThemeManager.dp(ctx, 4), ThemeManager.dp(ctx, 10), ThemeManager.dp(ctx, 4), ThemeManager.dp(ctx, 10));
                     row.setOnClickListener(v -> {
+                        WpSoundHelper.playUiSelect(ctx);
                         dlg.dismiss();
                         if (itemsListener != null) itemsListener.onClick(dlg, idx);
                     });
@@ -200,6 +203,7 @@ public class MetroDialog extends Dialog implements DialogInterface {
                 if (hasPos) {
                     TextView pBtn = makeOutlinedBtn(ctx, posText, txtCol);
                     pBtn.setOnClickListener(v -> {
+                        WpSoundHelper.playUiConfirm(ctx);
                         dlg.dismiss();
                         if (posListener != null) posListener.onClick(dlg, DialogInterface.BUTTON_POSITIVE);
                     });
@@ -210,6 +214,7 @@ public class MetroDialog extends Dialog implements DialogInterface {
                 if (hasNeg) {
                     TextView nBtn = makeOutlinedBtn(ctx, negText, txtCol);
                     nBtn.setOnClickListener(v -> {
+                        WpSoundHelper.playUiClose(ctx);
                         dlg.dismiss();
                         if (negListener != null) negListener.onClick(dlg, DialogInterface.BUTTON_NEGATIVE);
                     });

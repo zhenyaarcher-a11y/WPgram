@@ -21,6 +21,7 @@ import com.metrogram.app.ui.MetroCircleButton;
 import com.metrogram.app.ui.MetroPivotView;
 import com.metrogram.app.ui.SwipeBackActivity;
 import com.metrogram.app.util.Strings;
+import com.metrogram.app.util.NicknameFontHelper;
 import com.metrogram.app.util.ThemeManager;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -415,11 +416,11 @@ public class ForwardActivity extends SwipeBackActivity {
             }
 
             row.setBackgroundColor(sel ? 0x330050B3 : 0x00000000);
-            h.tv.setText(item[1]);
+            h.tv.setText(NicknameFontHelper.format(ForwardActivity.this, item[1]));
             h.chk.setText(sel ? "✓" : "");
             if (!cid.equals(h.boundCid)) {
                 h.boundCid = cid;
-                h.av.setImageDrawable(null);
+                h.av.setImageBitmap(ThemeManager.makeInitialAvatarBitmap(ForwardActivity.this, cid, item[1], 40));
                 final ImageView avRef = h.av;
                 final String targetCid = cid;
                 ApiClient.loadImage(ForwardActivity.this, "/avatar?id=" + ApiClient.enc(cid), true, bmp -> {

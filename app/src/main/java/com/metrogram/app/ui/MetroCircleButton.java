@@ -4,14 +4,18 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.PorterDuff;
 import android.graphics.RectF;
+import android.graphics.drawable.Drawable;
 import android.view.MotionEvent;
 import android.view.View;
+import com.metrogram.app.R;
 import com.metrogram.app.util.ThemeManager;
+import com.metrogram.app.util.WpSoundHelper;
 
 public class MetroCircleButton extends View {
     public enum IconType {
-        SEARCH, SELECT, EDIT, BACK, ATTACH, EMOJI, SEND, ADD, MORE, DOWN, MENTIONS, CHAT, TO_START, CLOSE, CLEAR, DELETE, MUTE, UNMUTE, PLAY, PAUSE, PREV, NEXT, MENU, MIC, VIDEO_NOTE, CAMERA, FLIP_CAM, PIN, MARK_READ, COPY, FORWARD, EXPAND, COLLAPSE
+        SEARCH, SELECT, EDIT, BACK, ATTACH, EMOJI, SEND, ADD, MORE, DOWN, MENTIONS, CHAT, TO_START, SCROLL_BOTTOM, CLOSE, CLEAR, DELETE, MUTE, UNMUTE, PLAY, PAUSE, PREV, NEXT, MENU, MIC, VIDEO_NOTE, CAMERA, FLIP_CAM, PIN, MARK_READ, COPY, FORWARD, EXPAND, COLLAPSE, ARCHIVE
     }
 
     private IconType icon;
@@ -61,6 +65,32 @@ public class MetroCircleButton extends View {
     }
 
     @Override
+    public boolean performClick() {
+        WpSoundHelper.playUiSelect(getContext());
+        return super.performClick();
+    }
+
+    private int getPhosphorResId() {
+        if (icon == null) return 0;
+        switch (icon) {
+            case SEARCH: return R.drawable.ic_ph_magnifying_glass;
+            case BACK: return R.drawable.ic_ph_arrow_left;
+            case EDIT: return R.drawable.ic_ph_pencil;
+            case ADD: return R.drawable.ic_ph_plus;
+            case CLOSE: return R.drawable.ic_ph_x;
+            case DELETE: return R.drawable.ic_ph_trash;
+            case COPY: return R.drawable.ic_ph_copy;
+            case DOWN: return R.drawable.ic_ph_download;
+            case TO_START: return R.drawable.ic_ph_arrow_up;
+            case SCROLL_BOTTOM: return R.drawable.ic_ph_arrow_down;
+            case PLAY: return R.drawable.ic_ph_play;
+            case MORE: return R.drawable.ic_ph_dots_three;
+            case MARK_READ: return R.drawable.ic_ph_check;
+            default: return 0;
+        }
+    }
+
+    @Override
     public boolean onTouchEvent(MotionEvent event) {
         if (event.getAction() == MotionEvent.ACTION_DOWN) {
             pressed = true;
@@ -91,6 +121,22 @@ public class MetroCircleButton extends View {
         }
         if (icon != IconType.MORE) {
             c.drawCircle(cx, cy, r, strokePaint);
+        }
+
+        int phRes = getPhosphorResId();
+        if (phRes != 0) {
+            Drawable dr = getContext().getDrawable(phRes);
+            if (dr != null) {
+                dr = dr.mutate();
+                int iconCol = (icon == IconType.MORE)
+                    ? (pressed ? ThemeManager.getAccentColor(getContext()) : fgColor)
+                    : (pressed ? 0xFFFFFFFF : fgColor);
+                dr.setColorFilter(iconCol, PorterDuff.Mode.SRC_IN);
+                float ir = r * (icon == IconType.MORE ? 0.64f : 0.56f);
+                dr.setBounds(Math.round(cx - ir), Math.round(cy - ir), Math.round(cx + ir), Math.round(cy + ir));
+                dr.draw(c);
+                return;
+            }
         }
 
         float d = r * 0.48f;
@@ -428,6 +474,13 @@ public class MetroCircleButton extends View {
                 c.drawLine(cx - k * 0.2f, cy + k * 0.2f, cx - k, cy + k, strokePaint);
                 c.drawLine(cx - k * 0.45f, cy + k, cx - k, cy + k, strokePaint);
                 c.drawLine(cx - k, cy + k * 0.45f, cx - k, cy + k, strokePaint);
+                break;
+            }
+            case ARCHIVE: {
+                // Metro archive box: top lid + body + horizontal slot
+                c.drawRect(cx - d * 0.64f, cy - d * 0.56f, cx + d * 0.64f, cy - d * 0.24f, strokePaint);
+                c.drawRect(cx - d * 0.52f, cy - d * 0.24f, cx + d * 0.52f, cy + d * 0.56f, strokePaint);
+                c.drawLine(cx - d * 0.22f, cy + d * 0.08f, cx + d * 0.22f, cy + d * 0.08f, strokePaint);
                 break;
             }
             case COLLAPSE: {

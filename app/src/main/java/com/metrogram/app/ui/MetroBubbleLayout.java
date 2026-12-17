@@ -43,13 +43,13 @@ public class MetroBubbleLayout extends LinearLayout {
         this.bgColor = color;
         this.tailMode = mode;
         paint.setColor(color);
-        int pH = ThemeManager.dp(getContext(), 10);
-        int pV = ThemeManager.dp(getContext(), 7);
+        int pH = ThemeManager.dp(getContext(), 8);
+        int pV = ThemeManager.dp(getContext(), 8);
         int tail = ThemeManager.dp(getContext(), 7);
         if (mode == TailMode.OUT_BOTTOM_RIGHT) {
             setPadding(pH, pV, pH, pV + tail);
         } else if (mode == TailMode.IN_TOP_LEFT) {
-            setPadding(pH + tail, pV, pH, pV);
+            setPadding(pH, pV + tail, pH, pV);
         } else {
             setPadding(pH, pV, pH, pV);
         }
@@ -74,12 +74,12 @@ public class MetroBubbleLayout extends LinearLayout {
             p.close();
             canvas.drawPath(p, paint);
         } else if (tailMode == TailMode.IN_TOP_LEFT) {
-            canvas.drawRect(tail, 0, w, h, paint);
+            canvas.drawRect(0, tail, w, h, paint);
             Path p = new Path();
-            float topY = ThemeManager.dp(getContext(), 8);
-            p.moveTo(tail, topY);
-            p.lineTo(0, topY + ThemeManager.dp(getContext(), 5));
-            p.lineTo(tail, topY + ThemeManager.dp(getContext(), 10));
+            float leftX = ThemeManager.dp(getContext(), 12);
+            p.moveTo(leftX, 0);
+            p.lineTo(leftX, tail);
+            p.lineTo(leftX + tail, tail);
             p.close();
             canvas.drawPath(p, paint);
         } else {

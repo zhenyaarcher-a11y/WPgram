@@ -78,7 +78,50 @@ public class ThemeManager {
     public static void setLang(Context c, String lang) {
         boolean en = "en".equals(lang);
         com.metrogram.app.net.TdLibEngine.isEnglish = en;
-        prefs(c).edit().putString("app_lang", en ? "en" : "ru").putBoolean("lang_chosen", true).apply();
+        prefs(c).edit()
+            .putString("app_lang", en ? "en" : "ru")
+            .putString("custom_lang_id", "")
+            .putString("custom_lang_name", "")
+            .putBoolean("lang_chosen", true)
+            .apply();
+        Strings.invalidateCache();
+    }
+
+    public static String getCustomLangId(Context c) {
+        return prefs(c).getString("custom_lang_id", "");
+    }
+
+    public static String getCustomLangName(Context c) {
+        return prefs(c).getString("custom_lang_name", "");
+    }
+
+    public static boolean isRussianFallbackPack(String id, String baseId) {
+        String i = id != null ? id.toLowerCase(java.util.Locale.ROOT) : "";
+        String b = baseId != null ? baseId.toLowerCase(java.util.Locale.ROOT) : "";
+        return "ru".equals(i) || "uk".equals(i) || "be".equals(i)
+            || i.startsWith("ru-") || i.startsWith("uk-") || i.startsWith("be-")
+            || i.startsWith("ru_") || i.startsWith("uk_") || i.startsWith("be_")
+            || "ru".equals(b) || "uk".equals(b) || "be".equals(b);
+    }
+
+    public static void setCustomLang(Context c, String id, String name, boolean baseEn) {
+        com.metrogram.app.net.TdLibEngine.isEnglish = baseEn;
+        prefs(c).edit()
+            .putString("app_lang", baseEn ? "en" : "ru")
+            .putString("custom_lang_id", id != null ? id : "")
+            .putString("custom_lang_name", name != null ? name : "")
+            .putBoolean("lang_chosen", true)
+            .apply();
+        Strings.invalidateCache();
+    }
+
+    public static String getLangDisplayName(Context c) {
+        String cid = getCustomLangId(c);
+        if (cid != null && !cid.isEmpty()) {
+            String cname = getCustomLangName(c);
+            return (cname != null && !cname.isEmpty()) ? cname : cid;
+        }
+        return "en".equals(getLang(c)) ? "English" : "Русский";
     }
 
     public static boolean isLangChosen(Context c) {
@@ -149,9 +192,94 @@ public class ThemeManager {
     }
 
     private static android.graphics.Typeface LIGHT_TF;
+    private static android.graphics.Typeface SEMIBOLD_TF;
+    private static android.graphics.Typeface GEIST_TF;
+    private static android.graphics.Typeface GEIST_MONO_TF;
+
     public static android.graphics.Typeface lightTypeface() {
         if (LIGHT_TF == null) LIGHT_TF = android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL);
         return LIGHT_TF;
+    }
+
+    public static android.graphics.Typeface semiboldTypeface() {
+        if (SEMIBOLD_TF == null) SEMIBOLD_TF = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL);
+        return SEMIBOLD_TF;
+    }
+
+    public static boolean isGeistFont(Context c) {
+        return c != null && prefs(c).getBoolean("use_geist_font", false);
+    }
+
+    public static void setGeistFont(Context c, boolean enabled) {
+        if (c != null) prefs(c).edit().putBoolean("use_geist_font", enabled).apply();
+    }
+
+    public static android.graphics.Typeface uiTypeface(Context c) {
+        return isGeistFont(c) ? geistTypeface(c) : lightTypeface();
+    }
+
+    public static android.graphics.Typeface geistTypeface(Context c) {
+        if (GEIST_TF == null && c != null) {
+            try {
+                GEIST_TF = android.graphics.Typeface.createFromAsset(c.getAssets(), "fonts/Geist.ttf");
+            } catch (Exception ignored) {}
+        }
+        return GEIST_TF != null ? GEIST_TF : lightTypeface();
+    }
+
+    public static android.graphics.Typeface geistMonoTypeface(Context c) {
+        if (GEIST_MONO_TF == null && c != null) {
+            try {
+                GEIST_MONO_TF = android.graphics.Typeface.createFromAsset(c.getAssets(), "fonts/GeistMono.ttf");
+            } catch (Exception ignored) {}
+        }
+        return GEIST_MONO_TF != null ? GEIST_MONO_TF : android.graphics.Typeface.MONOSPACE;
+    }
+
+    public static android.graphics.Typeface cachedMonoTypeface() {
+        return GEIST_MONO_TF != null ? GEIST_MONO_TF : android.graphics.Typeface.MONOSPACE;
+    }
+
+    private static final int[] AVATAR_TILE_COLORS = {
+        0xFF1BA1E2, 0xFF008A00, 0xFFFA6800, 0xFFAA00FF,
+        0xFFD80073, 0xFF00ABA9, 0xFF60A917, 0xFFE51400,
+        0xFF6A00FF, 0xFF1E88E5
+    };
+    private static final android.util.LruCache<String, android.graphics.Bitmap> INITIAL_AVATAR_CACHE =
+        new android.util.LruCache<>(64);
+
+    public static android.graphics.Bitmap makeInitialAvatarBitmap(Context c, String key, String title, int sizeDp) {
+        if (c == null) return null;
+        int sz = Math.max(24, dp(c, sizeDp));
+        String t = title != null ? title.trim() : "";
+        String letter = "?";
+        if (!t.isEmpty()) {
+            int cp = t.codePointAt(0);
+            String first = new String(Character.toChars(cp));
+            // If it's a styled Unicode letter, try to get readable ASCII/normal letter
+            CharSequence formatted = NicknameFontHelper.format(c, first);
+            letter = formatted != null && formatted.length() > 0
+                ? formatted.toString().toUpperCase(java.util.Locale.getDefault())
+                : first.toUpperCase(java.util.Locale.getDefault());
+        }
+        int bg = getAccentColor(c);
+        String cacheKey = letter + ":" + sz + ":" + bg;
+        android.graphics.Bitmap cached = INITIAL_AVATAR_CACHE.get(cacheKey);
+        if (cached != null && !cached.isRecycled()) return cached;
+
+        android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(sz, sz, android.graphics.Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas cv = new android.graphics.Canvas(bmp);
+        cv.drawColor(bg);
+        android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        p.setColor(0xFFFFFFFF);
+        p.setTextAlign(android.graphics.Paint.Align.CENTER);
+        p.setTypeface(uiTypeface(c));
+        p.setTextSize(sz * 0.48f);
+        android.graphics.Paint.FontMetrics fm = p.getFontMetrics();
+        float y = sz / 2f - (fm.ascent + fm.descent) / 2f;
+        cv.drawText(letter, sz / 2f, y, p);
+        INITIAL_AVATAR_CACHE.put(cacheKey, bmp);
+        return bmp;
     }
 
     public static boolean isForceTabletMode(Context c) {
@@ -160,6 +288,14 @@ public class ThemeManager {
 
     public static void setForceTabletMode(Context c, boolean force) {
         if (c != null) prefs(c).edit().putBoolean("force_tablet_mode", force).apply();
+    }
+
+    public static boolean isIncludePrereleaseUpdates(Context c) {
+        return c != null && prefs(c).getBoolean("include_prerelease_updates", false);
+    }
+
+    public static void setIncludePrereleaseUpdates(Context c, boolean enabled) {
+        if (c != null) prefs(c).edit().putBoolean("include_prerelease_updates", enabled).apply();
     }
 
     public static boolean isTablet(Context c) {
@@ -247,6 +383,11 @@ public class ThemeManager {
         }
     }
 
+    public static void removeBackdrop(BackdropPair target) {
+        if (target == null) return;
+        BACKDROPS.remove(target);
+    }
+
     private static void fastBoxBlur(android.graphics.Bitmap bmp, int radius) {
         int w = bmp.getWidth();
         int h = bmp.getHeight();
@@ -309,6 +450,38 @@ public class ThemeManager {
         prefs(c).edit().putBoolean("send_on_enter", v).apply();
     }
 
+    public static String getChatStyle(Context c) {
+        return prefs(c).getString("chat_style", "default");
+    }
+
+    public static void setChatStyle(Context c, String style) {
+        String s = "wm".equals(style) ? "wm" : "default";
+        prefs(c).edit()
+            .putString("chat_style", s)
+            .putBoolean("wp8_accent_bubbles", "wm".equals(s))
+            .apply();
+    }
+
+    public static boolean isWindowsMobileChatStyle(Context c) {
+        return "wm".equals(getChatStyle(c));
+    }
+
+    public static boolean isWp8AccentBubbles(Context c) {
+        return prefs(c).getBoolean("wp8_accent_bubbles", false);
+    }
+
+    public static void setWp8AccentBubbles(Context c, boolean v) {
+        prefs(c).edit().putBoolean("wp8_accent_bubbles", v).apply();
+    }
+
+    public static int darkenColor(int color, float factor) {
+        int a = (color >>> 24) & 0xFF;
+        int r = Math.max(0, Math.min(255, Math.round(((color >> 16) & 0xFF) * factor)));
+        int g = Math.max(0, Math.min(255, Math.round(((color >> 8) & 0xFF) * factor)));
+        int b = Math.max(0, Math.min(255, Math.round((color & 0xFF) * factor)));
+        return (a << 24) | (r << 16) | (g << 8) | b;
+    }
+
     public static boolean isSeparateAttachBtn(Context c) {
         return prefs(c).getBoolean("separate_attach_btn", true);
     }
@@ -323,5 +496,170 @@ public class ThemeManager {
 
     public static void setSeparateAttachBtn(Context c, boolean v) {
         prefs(c).edit().putBoolean("separate_attach_btn", v).apply();
+    }
+
+    public static boolean isAutoDlMobile(Context c) { return prefs(c).getBoolean("auto_dl_mobile", true); }
+    public static void setAutoDlMobile(Context c, boolean v) { prefs(c).edit().putBoolean("auto_dl_mobile", v).apply(); }
+
+    public static boolean isAutoDlWifi(Context c) { return prefs(c).getBoolean("auto_dl_wifi", true); }
+    public static void setAutoDlWifi(Context c, boolean v) { prefs(c).edit().putBoolean("auto_dl_wifi", v).apply(); }
+
+    public static boolean isAutoDlRoaming(Context c) { return prefs(c).getBoolean("auto_dl_roaming", false); }
+    public static void setAutoDlRoaming(Context c, boolean v) { prefs(c).edit().putBoolean("auto_dl_roaming", v).apply(); }
+
+    public static boolean isSaveGalleryPrivate(Context c) { return prefs(c).getBoolean("save_gallery_private", false); }
+    public static void setSaveGalleryPrivate(Context c, boolean v) { prefs(c).edit().putBoolean("save_gallery_private", v).apply(); }
+
+    public static boolean isSaveGalleryGroups(Context c) { return prefs(c).getBoolean("save_gallery_groups", false); }
+    public static void setSaveGalleryGroups(Context c, boolean v) { prefs(c).edit().putBoolean("save_gallery_groups", v).apply(); }
+
+    public static boolean isSaveGalleryChannels(Context c) { return prefs(c).getBoolean("save_gallery_channels", false); }
+    public static void setSaveGalleryChannels(Context c, boolean v) { prefs(c).edit().putBoolean("save_gallery_channels", v).apply(); }
+
+    public static boolean isStreamingEnabled(Context c) { return prefs(c).getBoolean("streaming_enabled", true); }
+    public static void setStreamingEnabled(Context c, boolean v) { prefs(c).edit().putBoolean("streaming_enabled", v).apply(); }
+
+    public static boolean isAutoDlPhotos(Context c, String net) {
+        return prefs(c).getBoolean("auto_dl_" + net + "_photos", true);
+    }
+    public static void setAutoDlPhotos(Context c, String net, boolean v) {
+        prefs(c).edit().putBoolean("auto_dl_" + net + "_photos", v).apply();
+    }
+
+    public static int getAutoDlVideoMb(Context c, String net) {
+        int def = "wifi".equals(net) ? 15 : ("mobile".equals(net) ? 10 : 0);
+        return prefs(c).getInt("auto_dl_" + net + "_video_mb", def);
+    }
+    public static void setAutoDlVideoMb(Context c, String net, int mb) {
+        prefs(c).edit().putInt("auto_dl_" + net + "_video_mb", mb).apply();
+    }
+
+    public static int getAutoDlFileMb(Context c, String net) {
+        int def = "wifi".equals(net) ? 3 : ("mobile".equals(net) ? 1 : 0);
+        return prefs(c).getInt("auto_dl_" + net + "_file_mb", def);
+    }
+    public static void setAutoDlFileMb(Context c, String net, int mb) {
+        prefs(c).edit().putInt("auto_dl_" + net + "_file_mb", mb).apply();
+    }
+
+    public static void resetDataStorageSettings(Context c) {
+        prefs(c).edit()
+            .putBoolean("auto_dl_mobile", true)
+            .putBoolean("auto_dl_mobile_photos", true)
+            .putInt("auto_dl_mobile_video_mb", 10)
+            .putInt("auto_dl_mobile_file_mb", 1)
+            .putBoolean("auto_dl_wifi", true)
+            .putBoolean("auto_dl_wifi_photos", true)
+            .putInt("auto_dl_wifi_video_mb", 15)
+            .putInt("auto_dl_wifi_file_mb", 3)
+            .putBoolean("auto_dl_roaming", false)
+            .putBoolean("auto_dl_roaming_photos", true)
+            .putInt("auto_dl_roaming_video_mb", 0)
+            .putInt("auto_dl_roaming_file_mb", 0)
+            .putBoolean("save_gallery_private", false)
+            .putBoolean("save_gallery_groups", false)
+            .putBoolean("save_gallery_channels", false)
+            .putBoolean("streaming_enabled", true)
+            .apply();
+    }
+
+    public static boolean shouldAutoDownload(Context c, String mediaType, long sizeBytes) {
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
+            android.net.NetworkInfo ni = cm != null ? cm.getActiveNetworkInfo() : null;
+            if (ni == null || !ni.isConnected()) return false;
+            String net;
+            if (ni.isRoaming()) {
+                if (!isAutoDlRoaming(c)) return false;
+                net = "roaming";
+            } else if (ni.getType() == android.net.ConnectivityManager.TYPE_WIFI) {
+                if (!isAutoDlWifi(c)) return false;
+                net = "wifi";
+            } else {
+                if (!isAutoDlMobile(c)) return false;
+                net = "mobile";
+            }
+            if ("photo".equals(mediaType)) return isAutoDlPhotos(c, net);
+            if ("video".equals(mediaType)) {
+                int mb = getAutoDlVideoMb(c, net);
+                if (mb <= 0) return false;
+                return sizeBytes <= 0 || sizeBytes <= (long) mb * 1024L * 1024L;
+            }
+            if ("file".equals(mediaType)) {
+                int mb = getAutoDlFileMb(c, net);
+                if (mb <= 0) return false;
+                return sizeBytes <= 0 || sizeBytes <= (long) mb * 1024L * 1024L;
+            }
+            return true;
+        } catch (Exception ignored) {
+            return true;
+        }
+    }
+
+    public static boolean shouldSaveToGallery(Context c, String chatType) {
+        if ("channel".equals(chatType)) return isSaveGalleryChannels(c);
+        if ("group".equals(chatType)) return isSaveGalleryGroups(c);
+        return isSaveGalleryPrivate(c);
+    }
+
+    public static void saveMediaToGalleryIfNeeded(final Context c, final String chatType, final String uniqueKey,
+                                                  final java.io.File srcFile, final android.graphics.Bitmap bmp, final boolean isVideo) {
+        if (c == null || uniqueKey == null || uniqueKey.isEmpty()) return;
+        if (!shouldSaveToGallery(c, chatType)) return;
+        final android.content.Context app = c.getApplicationContext();
+        final android.content.SharedPreferences sp = app.getSharedPreferences("metrogram_gallery_saved", Context.MODE_PRIVATE);
+        if (sp.getBoolean(uniqueKey, false)) return;
+        sp.edit().putBoolean(uniqueKey, true).apply();
+        new Thread(() -> {
+            try {
+                String ext = isVideo ? ".mp4" : ".jpg";
+                String name = "WPgram_" + Math.abs(uniqueKey.hashCode()) + "_" + System.currentTimeMillis() + ext;
+                String mime = isVideo ? "video/mp4" : "image/jpeg";
+                if (android.os.Build.VERSION.SDK_INT >= 29) {
+                    android.content.ContentValues cv = new android.content.ContentValues();
+                    cv.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name);
+                    cv.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime);
+                    cv.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
+                        (isVideo ? android.os.Environment.DIRECTORY_MOVIES : android.os.Environment.DIRECTORY_PICTURES) + "/WPgram");
+                    android.net.Uri uri = app.getContentResolver().insert(
+                        isVideo ? android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                                : android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
+                    if (uri != null) {
+                        try (java.io.OutputStream os = app.getContentResolver().openOutputStream(uri)) {
+                            if (os != null) {
+                                if (srcFile != null && srcFile.exists()) {
+                                    try (java.io.FileInputStream fis = new java.io.FileInputStream(srcFile)) {
+                                        byte[] buf = new byte[8192];
+                                        int n;
+                                        while ((n = fis.read(buf)) != -1) os.write(buf, 0, n);
+                                    }
+                                } else if (bmp != null && !bmp.isRecycled()) {
+                                    bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, os);
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    java.io.File dir = new java.io.File(
+                        android.os.Environment.getExternalStoragePublicDirectory(
+                            isVideo ? android.os.Environment.DIRECTORY_MOVIES : android.os.Environment.DIRECTORY_PICTURES),
+                        "WPgram");
+                    if (!dir.exists()) dir.mkdirs();
+                    java.io.File dst = new java.io.File(dir, name);
+                    try (java.io.FileOutputStream fos = new java.io.FileOutputStream(dst)) {
+                        if (srcFile != null && srcFile.exists()) {
+                            try (java.io.FileInputStream fis = new java.io.FileInputStream(srcFile)) {
+                                byte[] buf = new byte[8192];
+                                int n;
+                                while ((n = fis.read(buf)) != -1) fos.write(buf, 0, n);
+                            }
+                        } else if (bmp != null && !bmp.isRecycled()) {
+                            bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, fos);
+                        }
+                    }
+                    android.media.MediaScannerConnection.scanFile(app, new String[]{dst.getAbsolutePath()}, new String[]{mime}, null);
+                }
+            } catch (Throwable ignored) {}
+        }).start();
     }
 }

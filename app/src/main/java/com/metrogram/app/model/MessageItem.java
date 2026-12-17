@@ -12,6 +12,8 @@ public class MessageItem {
     public String html = "";
     public String sender = "";
     public String userId = "";
+    public String senderRole = "";
+    public String senderTitle = "";
     public String time = "";
     public boolean out;
     public boolean read;
@@ -19,6 +21,8 @@ public class MessageItem {
     public boolean failed;
     public boolean edited;
     public boolean isSecret;
+    public boolean hasSpoiler;
+    public boolean spoilerRevealed;
     public int ttl;
     public String miniThumb = "";
     public int mediaW;
@@ -40,6 +44,7 @@ public class MessageItem {
     public boolean isGif;
     public String forwardFrom = "";
     public String fileUrl = "";
+    public String fileThumbUrl = "";
     public long albumId = 0;
     public final java.util.List<String> albumUrls = new java.util.ArrayList<>();
     public final java.util.List<Long> albumMsgIds = new java.util.ArrayList<>();
@@ -47,8 +52,14 @@ public class MessageItem {
     public long uploadedBytes;
     public long totalBytes;
     public List<String> reactions = new ArrayList<>();
+    public final java.util.Set<String> chosenReactions = new java.util.HashSet<>();
     public JSONObject pollJson;
     public JSONObject linkPreview;
     public JSONArray inlineButtons;
     public JSONArray richBlocks;
+    public boolean hasComments;
+    public int replyCount;
+    public long commentPostId;
+    public boolean isService;
+    public long pinMsgId;
 }

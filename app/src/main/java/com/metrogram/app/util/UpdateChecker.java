@@ -20,7 +20,10 @@ import java.net.URL;
 public class UpdateChecker {
     public static final String GITHUB_OWNER = "zhenyaarcher-a11y";
     public static final String GITHUB_REPO = "WPgram";
-    private static boolean autoCheckedThisSession = false;
+    private static volatile boolean checkInFlight = false;
+    private static volatile boolean promptedThisSession = false;
+    private static volatile long lastSuccessfulCheckMs = 0L;
+    private static final long AUTO_CHECK_COOLDOWN_MS = 15L * 60L * 1000L;
     private static String pendingUpdateUrl = null;
 
     public static String getCurrentVersion(Activity act) {
@@ -114,57 +117,110 @@ public class UpdateChecker {
         }).start();
     }
 
+    public static void resetAutoCheckCooldown() {
+        lastSuccessfulCheckMs = 0L;
+        promptedThisSession = false;
+    }
+
+    private static boolean shouldSkipAutoCheck() {
+        if (checkInFlight || promptedThisSession) return true;
+        long last = lastSuccessfulCheckMs;
+        return last > 0L && (System.currentTimeMillis() - last) < AUTO_CHECK_COOLDOWN_MS;
+    }
+
+    private static String fetchGithubBody(String apiUrl) throws Exception {
+        URL url = new URL(apiUrl);
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        conn.setConnectTimeout(8000);
+        conn.setReadTimeout(10000);
+        conn.setRequestProperty("Accept", "application/vnd.github+json");
+        conn.setRequestProperty("User-Agent", "WPgram-Android");
+        int code = conn.getResponseCode();
+        if (code != 200) {
+            conn.disconnect();
+            return null;
+        }
+        InputStream is = conn.getInputStream();
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        byte[] buf = new byte[4096];
+        int n;
+        while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+        is.close();
+        conn.disconnect();
+        return bos.toString("UTF-8");
+    }
+
     public static void check(final Activity act, final boolean manual) {
+        if (act == null) return;
         if (!com.metrogram.app.BuildConfig.SELF_UPDATE_ENABLED) {
-            if (!manual) {
-                if (autoCheckedThisSession) return;
-                autoCheckedThisSession = true;
-            }
+            if (!manual && shouldSkipAutoCheck()) return;
+            if (!manual) lastSuccessfulCheckMs = System.currentTimeMillis();
             checkFDroid(act, manual);
             return;
         }
-        if (!manual) {
-            if (autoCheckedThisSession) return;
-            autoCheckedThisSession = true;
-        }
+        if (!manual && shouldSkipAutoCheck()) return;
+        if (checkInFlight) return;
+        checkInFlight = true;
         new Thread(() -> {
             try {
-                URL url = new URL("https://api.github.com/repos/" + GITHUB_OWNER + "/" + GITHUB_REPO + "/releases/latest");
-                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                conn.setConnectTimeout(8000);
-                conn.setReadTimeout(10000);
-                conn.setRequestProperty("Accept", "application/vnd.github+json");
-                conn.setRequestProperty("User-Agent", "WPgram-Android");
-                int code = conn.getResponseCode();
-                if (code != 200) {
+                final boolean allowPrerelease = ThemeManager.isIncludePrereleaseUpdates(act);
+                JSONObject rel = null;
+                if (allowPrerelease) {
+                    String listBody = fetchGithubBody("https://api.github.com/repos/" + GITHUB_OWNER + "/" + GITHUB_REPO + "/releases?per_page=10");
+                    if (listBody != null) {
+                        JSONArray arr = new JSONArray(listBody);
+                        for (int i = 0; i < arr.length(); i++) {
+                            JSONObject item = arr.optJSONObject(i);
+                            if (item != null && !item.optBoolean("draft", false)) {
+                                rel = item;
+                                break;
+                            }
+                        }
+                    }
+                } else {
+                    String body = fetchGithubBody("https://api.github.com/repos/" + GITHUB_OWNER + "/" + GITHUB_REPO + "/releases/latest");
+                    if (body != null) {
+                        JSONObject item = new JSONObject(body);
+                        if (!item.optBoolean("draft", false) && !item.optBoolean("prerelease", false)) {
+                            rel = item;
+                        }
+                    }
+                }
+                if (rel == null) {
+                    lastSuccessfulCheckMs = System.currentTimeMillis();
                     if (manual) act.runOnUiThread(() -> Toast.makeText(act, Strings.isEn(act) ? "No releases found yet" : "Релизов на GitHub пока нет", Toast.LENGTH_SHORT).show());
                     return;
                 }
-                InputStream is = conn.getInputStream();
-                ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                byte[] buf = new byte[4096];
-                int n;
-                while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
-                is.close();
-                conn.disconnect();
-
-                JSONObject rel = new JSONObject(bos.toString("UTF-8"));
+                lastSuccessfulCheckMs = System.currentTimeMillis();
                 final String tag = rel.optString("tag_name", "").trim();
                 final String notes = rel.optString("body", "").trim();
                 JSONArray assets = rel.optJSONArray("assets");
                 String apkUrl = null;
                 long apkSize = 0;
+                String fallbackApkUrl = null;
+                long fallbackApkSize = 0;
                 if (assets != null) {
                     for (int i = 0; i < assets.length(); i++) {
                         JSONObject a = assets.optJSONObject(i);
                         if (a == null) continue;
                         String name = a.optString("name", "").toLowerCase(java.util.Locale.US);
                         if (name.endsWith(".apk")) {
-                            apkUrl = a.optString("browser_download_url", "");
-                            apkSize = a.optLong("size", 0L);
-                            break;
+                            String dl = a.optString("browser_download_url", "");
+                            long sz = a.optLong("size", 0L);
+                            if (name.contains("github") || !name.contains("fdroid")) {
+                                apkUrl = dl;
+                                apkSize = sz;
+                                break;
+                            } else if (fallbackApkUrl == null) {
+                                fallbackApkUrl = dl;
+                                fallbackApkSize = sz;
+                            }
                         }
                     }
+                }
+                if (apkUrl == null || apkUrl.isEmpty()) {
+                    apkUrl = fallbackApkUrl;
+                    apkSize = fallbackApkSize;
                 }
                 final String localVer = getCurrentVersion(act);
                 if (apkUrl == null || apkUrl.isEmpty() || compareVersions(tag, localVer) <= 0) {
@@ -178,7 +234,8 @@ public class UpdateChecker {
                 final String dlUrl = apkUrl;
                 final long dlSize = apkSize;
                 act.runOnUiThread(() -> {
-                    if (act.isFinishing()) return;
+                    if (act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
+                    promptedThisSession = true;
                     String szStr = dlSize > 0 ? String.format(java.util.Locale.US, (Strings.isEn(act) ? " (%.1f MB)" : " (%.1f МБ)"), dlSize / (1024.0 * 1024.0)) : "";
                     String msg = (notes.isEmpty() ? (Strings.isEn(act) ? "New version available on GitHub." : "Доступна новая версия на GitHub.") : notes) + "\n\n" + tag + szStr;
                     ThemeManager.alert(act)
@@ -190,17 +247,21 @@ public class UpdateChecker {
                 });
             } catch (Exception ex) {
                 if (manual) act.runOnUiThread(() -> Toast.makeText(act, Strings.isEn(act) ? "Update check failed" : "Не удалось проверить обновления", Toast.LENGTH_SHORT).show());
+            } finally {
+                checkInFlight = false;
             }
         }).start();
     }
 
     public static void onResume(Activity act) {
-        if (act == null || pendingUpdateUrl == null) return;
-        if (hasInstallPermission(act)) {
+        if (act == null) return;
+        if (pendingUpdateUrl != null && hasInstallPermission(act)) {
             String url = pendingUpdateUrl;
             pendingUpdateUrl = null;
             downloadAndInstall(act, url);
+            return;
         }
+        check(act, false);
     }
 
     private static boolean hasInstallPermission(Activity act) {

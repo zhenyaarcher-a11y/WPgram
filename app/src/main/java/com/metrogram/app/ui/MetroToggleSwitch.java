@@ -10,6 +10,7 @@ import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import com.metrogram.app.util.ThemeManager;
+import com.metrogram.app.util.WpSoundHelper;
 
 public class MetroToggleSwitch extends LinearLayout {
     public interface OnCheckedChangeListener {
@@ -19,8 +20,11 @@ public class MetroToggleSwitch extends LinearLayout {
     private boolean checked = false;
     private float thumbFrac = 0f;
     private final TextView labelTv;
+    private final TextView subTv;
+    private final LinearLayout textCol;
     private final SwitchTrack trackView;
     private OnCheckedChangeListener listener;
+    private OnClickListener bodyClickListener;
 
     public MetroToggleSwitch(Context ctx, String label) {
         super(ctx);
@@ -28,23 +32,62 @@ public class MetroToggleSwitch extends LinearLayout {
         setGravity(Gravity.CENTER_VERTICAL);
         setPadding(0, ThemeManager.dp(ctx, 10), 0, ThemeManager.dp(ctx, 10));
 
+        textCol = new LinearLayout(ctx);
+        textCol.setOrientation(VERTICAL);
+
         labelTv = new TextView(ctx);
         labelTv.setText(label);
         labelTv.setTextSize(16);
-        labelTv.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        labelTv.setTypeface(ThemeManager.uiTypeface(ctx));
         labelTv.setTextColor(ThemeManager.textColor(ctx));
+        textCol.addView(labelTv);
+
+        subTv = new TextView(ctx);
+        subTv.setTextSize(12.5f);
+        subTv.setTypeface(ThemeManager.uiTypeface(ctx));
+        subTv.setTextColor(ThemeManager.subTextColor(ctx));
+        subTv.setPadding(0, ThemeManager.dp(ctx, 2), 0, 0);
+        subTv.setVisibility(GONE);
+        textCol.addView(subTv);
+
         LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(0, -2, 1f);
         llp.rightMargin = ThemeManager.dp(ctx, 12);
-        addView(labelTv, llp);
+        addView(textCol, llp);
 
         trackView = new SwitchTrack(ctx);
-        addView(trackView, new LinearLayout.LayoutParams(ThemeManager.dp(ctx, 50), ThemeManager.dp(ctx, 24)));
+        LinearLayout trackWrap = new LinearLayout(ctx);
+        trackWrap.setGravity(Gravity.CENTER);
+        trackWrap.setPadding(ThemeManager.dp(ctx, 8), ThemeManager.dp(ctx, 6), 0, ThemeManager.dp(ctx, 6));
+        trackWrap.addView(trackView, new LinearLayout.LayoutParams(ThemeManager.dp(ctx, 50), ThemeManager.dp(ctx, 24)));
+        addView(trackWrap);
 
         setOnClickListener(v -> setChecked(!checked, true));
+        trackWrap.setOnClickListener(v -> setChecked(!checked, true));
+    }
+
+    public void setOnBodyClickListener(OnClickListener l) {
+        this.bodyClickListener = l;
+        if (l != null) {
+            textCol.setOnClickListener(v -> bodyClickListener.onClick(this));
+            setOnClickListener(null);
+            setClickable(false);
+        } else {
+            textCol.setOnClickListener(null);
+            textCol.setClickable(false);
+            setOnClickListener(v -> setChecked(!checked, true));
+        }
     }
 
     public void setTextSize(float sp) { labelTv.setTextSize(sp); }
     public void setTextColor(int c) { labelTv.setTextColor(c); }
+    public void setSubtitle(String sub) {
+        if (sub == null || sub.isEmpty()) {
+            subTv.setVisibility(GONE);
+        } else {
+            subTv.setText(sub);
+            subTv.setVisibility(VISIBLE);
+        }
+    }
     public boolean isChecked() { return checked; }
 
     public void setChecked(boolean ch) {
@@ -61,7 +104,10 @@ public class MetroToggleSwitch extends LinearLayout {
             trackView.invalidate();
         });
         va.start();
-        if (notify && listener != null) listener.onCheckedChanged(this, checked);
+        if (notify) {
+            WpSoundHelper.playUiToggle(getContext(), checked);
+            if (listener != null) listener.onCheckedChanged(this, checked);
+        }
     }
 
     public void setOnCheckedChangeListener(OnCheckedChangeListener l) {

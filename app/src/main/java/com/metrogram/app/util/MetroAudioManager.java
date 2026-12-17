@@ -256,6 +256,47 @@ public class MetroAudioManager {
         updateService(app);
 
         final Track track = QUEUE.get(idx);
+        if (ThemeManager.isStreamingEnabled(app) && track.url != null && track.url.startsWith("/") && !track.url.contains("voice")) {
+            new Thread(() -> {
+                try {
+                    MediaPlayer mp = new MediaPlayer();
+                    if (Build.VERSION.SDK_INT >= 21) {
+                        mp.setAudioAttributes(new android.media.AudioAttributes.Builder()
+                            .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build());
+                    } else {
+                        mp.setAudioStreamType(AudioManager.STREAM_MUSIC);
+                    }
+                    mp.setDataSource(ApiClient.getServerUrl(app) + track.url);
+                    mp.prepare();
+                    MAIN.post(() -> {
+                        if (seq != playSeq) { try { mp.release(); } catch (Exception ignored) {} return; }
+                        loading = false;
+                        mp.start();
+                        player = mp;
+                        playing = true;
+                        paused = false;
+                        mp.setOnCompletionListener(p -> {
+                            if (seq != playSeq) return;
+                            if (currentIndex + 1 < QUEUE.size()) playAt(app, currentIndex + 1);
+                            else { playing = false; paused = false; notifyListeners(); updateService(app); }
+                        });
+                        notifyListeners();
+                        updateService(app);
+                    });
+                } catch (Exception streamErr) {
+                    MAIN.post(() -> {
+                        if (seq == playSeq) downloadAndPlay(app, track, seq);
+                    });
+                }
+            }).start();
+            return;
+        }
+        downloadAndPlay(app, track, seq);
+    }
+
+    private static void downloadAndPlay(final Context app, final Track track, final int seq) {
         ApiClient.downloadToCache(app, track.url, ".ogg", downloaded -> {
             if (seq != playSeq) return;
             if (downloaded == null) {

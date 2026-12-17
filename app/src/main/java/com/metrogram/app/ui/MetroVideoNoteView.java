@@ -38,7 +38,9 @@ public class MetroVideoNoteView extends FrameLayout implements TextureView.Surfa
     private final String videoUrl;
     private long msgId = 0;
     private String replyText = "";
+    private Runnable onOpenListener = null;
     public void setMessageMeta(long id, String txt) { this.msgId = id; this.replyText = txt; }
+    public void setOnOpenListener(Runnable r) { this.onOpenListener = r; }
     public void setMiniThumb(String b64) {
         if (b64 == null || b64.isEmpty() || thumbView.getDrawable() != null) return;
         try {
@@ -114,7 +116,7 @@ public class MetroVideoNoteView extends FrameLayout implements TextureView.Surfa
         badgeTv.setVisibility(isCircle ? View.VISIBLE : View.GONE);
         addView(badgeTv, blp);
 
-        if (isCircle || isGif) {
+        if ((isCircle || isGif) && ThemeManager.shouldAutoDownload(ctx, "video", 0)) {
             ApiClient.downloadToCache(ctx, videoUrl, ".mp4", file -> {
                 loader.setVisibility(View.GONE);
                 if (file != null) {
@@ -126,6 +128,7 @@ public class MetroVideoNoteView extends FrameLayout implements TextureView.Surfa
             });
             setOnClickListener(v -> {
                 if (isGif) {
+                    if (onOpenListener != null) { onOpenListener.run(); return; }
                     Intent it = new Intent(getContext(), MediaViewerActivity.class);
                     it.putExtra("kind", "video");
                     it.putExtra("url", videoUrl);
@@ -154,6 +157,7 @@ public class MetroVideoNoteView extends FrameLayout implements TextureView.Surfa
         } else {
             loader.setVisibility(View.GONE);
             setOnClickListener(v -> {
+                if (onOpenListener != null) { onOpenListener.run(); return; }
                 Intent it = new Intent(getContext(), MediaViewerActivity.class);
                 it.putExtra("kind", "video");
                 it.putExtra("url", videoUrl);

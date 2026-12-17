@@ -62,6 +62,23 @@ public class ChatSettingsActivity extends SwipeBackActivity {
         box.addView(makeSettingRow(Strings.get(this, "theme"), ThemeManager.getAccentName(this),
             v -> startActivity(new Intent(this, ThemeActivity.class))));
 
+        String curStyleLabel = ThemeManager.isWindowsMobileChatStyle(this)
+            ? Strings.get(this, "chat_style_wm") : Strings.get(this, "chat_style_default");
+        box.addView(makeSettingRow(Strings.get(this, "chat_style"), curStyleLabel, v -> {
+            final String[] labels = {
+                Strings.get(this, "chat_style_default"),
+                Strings.get(this, "chat_style_wm")
+            };
+            final String[] vals = {"default", "wm"};
+            ThemeManager.alert(this)
+                .setTitle(Strings.get(this, "chat_style"))
+                .setItems(labels, (d, which) -> {
+                    ThemeManager.setChatStyle(this, vals[which]);
+                    recreate();
+                })
+                .show();
+        }));
+
         int scalePct = Math.round(ThemeManager.getUiScale(this) * 100);
         box.addView(makeSettingRow(Strings.get(this, "ui_scale"),
             String.format(java.util.Locale.US, Strings.get(this, "ui_scale_sub"), scalePct), v -> {
@@ -105,6 +122,14 @@ public class ChatSettingsActivity extends SwipeBackActivity {
         alp.topMargin = ThemeManager.dp(this, 6);
         box.addView(attachPosToggle, alp);
 
+        MetroToggleSwitch wp8BubblesToggle = new MetroToggleSwitch(this, Strings.get(this, "wp8_accent_bubbles"));
+        wp8BubblesToggle.setTextSize(ThemeManager.sp(this, 16));
+        wp8BubblesToggle.setChecked(ThemeManager.isWp8AccentBubbles(this));
+        wp8BubblesToggle.setOnCheckedChangeListener((b, checked) -> ThemeManager.setWp8AccentBubbles(this, checked));
+        LinearLayout.LayoutParams wblp = new LinearLayout.LayoutParams(-1, -2);
+        wblp.topMargin = ThemeManager.dp(this, 6);
+        box.addView(wp8BubblesToggle, wblp);
+
         MetroToggleSwitch legacyToggle = new MetroToggleSwitch(this, Strings.get(this, "legacy_anims"));
         legacyToggle.setTextSize(ThemeManager.sp(this, 16));
         legacyToggle.setChecked(ThemeManager.isLegacyAnimations(this));
@@ -112,6 +137,17 @@ public class ChatSettingsActivity extends SwipeBackActivity {
         LinearLayout.LayoutParams lglp = new LinearLayout.LayoutParams(-1, -2);
         lglp.topMargin = ThemeManager.dp(this, 6);
         box.addView(legacyToggle, lglp);
+
+        MetroToggleSwitch geistToggle = new MetroToggleSwitch(this, Strings.isEn(this) ? "Geist UI font" : "Шрифт Geist (в интерфейсе)");
+        geistToggle.setTextSize(ThemeManager.sp(this, 16));
+        geistToggle.setChecked(ThemeManager.isGeistFont(this));
+        geistToggle.setOnCheckedChangeListener((b, checked) -> {
+            ThemeManager.setGeistFont(this, checked);
+            recreate();
+        });
+        LinearLayout.LayoutParams gflp = new LinearLayout.LayoutParams(-1, -2);
+        gflp.topMargin = ThemeManager.dp(this, 6);
+        box.addView(geistToggle, gflp);
 
         String qrTitle = Strings.isEn(this) ? "quick reaction (double tap)" : "быстрая реакция (двойной тап)";
         String curQr = ThemeManager.getQuickReaction(this);
