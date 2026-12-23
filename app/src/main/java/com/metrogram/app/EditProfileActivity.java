@@ -1,6 +1,7 @@
 package com.metrogram.app;
 
 import com.metrogram.app.ui.SwipeBackActivity;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.widget.Button;
 import android.widget.EditText;
@@ -30,7 +31,7 @@ public class EditProfileActivity extends SwipeBackActivity {
         back.setOnClickListener(v -> finish());
         top.addView(back, new LinearLayout.LayoutParams(ThemeManager.dp(this, 32), ThemeManager.dp(this, 32)));
         TextView hdr = new TextView(this);
-        hdr.setText(Strings.get(this, "profile_hdr"));
+        hdr.setText(Strings.get(this, "profile_hdr").toLowerCase(java.util.Locale.getDefault()));
         hdr.setTextSize(17);
         hdr.setTextColor(ThemeManager.textColor(this));
         hdr.setPadding(ThemeManager.dp(this, 12), 0, 0, 0);
@@ -78,12 +79,28 @@ public class EditProfileActivity extends SwipeBackActivity {
         });
     }
 
+    private GradientDrawable makeWpFieldBg(boolean focused) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setCornerRadius(0f);
+        boolean light = ThemeManager.isLight(this);
+        if (focused) {
+            gd.setColor(0xFFFFFFFF);
+            gd.setStroke(Math.max(2, ThemeManager.dp(this, 2)), ThemeManager.getAccentColor(this));
+        } else {
+            // Classic WP8 gray input boxes
+            gd.setColor(light ? 0xFFE5E5E5 : 0xFFBFBFBF);
+            gd.setStroke(Math.max(1, ThemeManager.dp(this, 1)), light ? 0xFFC8C8C8 : 0xFF9E9E9E);
+        }
+        return gd;
+    }
+
     private EditText makeField(String hint) {
         EditText et = new EditText(this);
         et.setHint(hint);
-        et.setTextColor(ThemeManager.textColor(this));
-        et.setHintTextColor(ThemeManager.subTextColor(this));
-        et.setBackgroundColor(ThemeManager.isLight(this) ? 0xFFF2F2F2 : 0xFF141414);
+        et.setTextColor(0xFF000000);
+        et.setHintTextColor(0xFF555555);
+        et.setBackground(makeWpFieldBg(false));
+        et.setOnFocusChangeListener((v, hasFocus) -> v.setBackground(makeWpFieldBg(hasFocus)));
         int pd = ThemeManager.dp(this, 10);
         et.setPadding(pd, pd, pd, pd);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);

@@ -29,9 +29,17 @@ public class SplashActivity extends Activity {
             try {
                 java.io.StringWriter sw = new java.io.StringWriter();
                 e.printStackTrace(new java.io.PrintWriter(sw));
+                byte[] bytes = sw.toString().getBytes("UTF-8");
                 java.io.FileOutputStream fos = new java.io.FileOutputStream(crashFile);
-                fos.write(sw.toString().getBytes("UTF-8"));
+                fos.write(bytes);
                 fos.close();
+                java.io.File extDir = getExternalFilesDir(null);
+                if (extDir != null) {
+                    java.io.File extCrash = new java.io.File(extDir, "last_crash.txt");
+                    java.io.FileOutputStream efos = new java.io.FileOutputStream(extCrash);
+                    efos.write(bytes);
+                    efos.close();
+                }
             } catch (Throwable ignored) {}
             if (prevH != null) prevH.uncaughtException(t, e);
         });

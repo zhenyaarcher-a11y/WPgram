@@ -41,9 +41,21 @@ public class MainActivity extends Activity {
     private HorizontalScrollView pivotHeaderScroll;
     private LinearLayout pivotHeaderRow;
     private TextView appTitleTv;
+    private RelativeLayout rootView;
+    private LinearLayout headerView;
+    private TextView activeGhostTitle;
+    private boolean pendingContinuumReturn = false;
+    private boolean continuumReturnActive = false;
+    private String lastContinuumCid = "";
+    private String lastContinuumTitle = "";
+    private float lastContinuumTitleX = -1f;
+    private float lastContinuumTitleY = -1f;
+    private boolean headerInitTurnstileDone = false;
     private String lastHomeSignature = "";
+    private boolean initialHomeTurnstileDone = false;
     private String lastThemeKey = "";
     private LinearLayout profTabContent;
+    private LinearLayout profileTabBox, settingsTabBox;
     private Win10DotsLoaderView homeLoader;
     private final TextView[] profTabBtns = new TextView[3];
     private int activeProfTab = 0;
@@ -54,7 +66,7 @@ public class MainActivity extends Activity {
     private final List<ChatItem> groupsList = new ArrayList<>();
     private final List<ChatItem> channelsList = new ArrayList<>();
     private ChatListAdapter chatsAdapter, groupsAdapter, channelsAdapter;
-    private ListView chatsListView;
+    private ListView chatsListView, groupsListView, channelsListView;
     private boolean homeTurnstilePlayed = false;
 
     private LinearLayout selectionBar;
@@ -161,6 +173,7 @@ public class MainActivity extends Activity {
             return;
         }
         launchingChild = false;
+        cleanupChatOpenTransition();
         ThemeManager.applyWindowBars(this);
         com.metrogram.app.net.TdLibEngine td = com.metrogram.app.net.TdLibEngine.getIfCreated();
         if (td != null) td.addConnectionListener(connListener);
@@ -178,7 +191,16 @@ public class MainActivity extends Activity {
             }
             ThemeManager.lastScreenHadBottomBar = true;
         }
-        if (ThemeManager.pendingResumeTurnstile && !ThemeManager.isLegacyAnimations(this)) {
+        if (pendingContinuumReturn) {
+            pendingContinuumReturn = false;
+            if (!fromSwipe && !ThemeManager.isLegacyAnimations(this) && rootView != null && lastContinuumTitleX >= 0f) {
+                ThemeManager.pendingResumeTurnstile = false;
+                playContinuumReturnThenTurnstile();
+            } else if (ThemeManager.pendingResumeTurnstile && !ThemeManager.isLegacyAnimations(this)) {
+                ThemeManager.pendingResumeTurnstile = false;
+                playHomeTurnstile();
+            }
+        } else if (ThemeManager.pendingResumeTurnstile && !ThemeManager.isLegacyAnimations(this)) {
             ThemeManager.pendingResumeTurnstile = false;
             playHomeTurnstile();
         }
@@ -241,6 +263,13 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public void onLowMemory() {
+        super.onLowMemory();
+        try { com.metrogram.app.util.DiskCacheManager.get(this).clearMemCache(); } catch (Throwable ignored) {}
+        try { ThemeManager.clearBackdrops(); } catch (Throwable ignored) {}
+    }
+
+    @Override
     protected void onDestroy() {
         if (localActMgr != null) {
             try { localActMgr.dispatchDestroy(isFinishing()); } catch (Exception ignored) {}
@@ -290,11 +319,13 @@ public class MainActivity extends Activity {
 
     private void buildUi() {
         RelativeLayout root = new RelativeLayout(this);
+        rootView = root;
         root.setId(ThemeManager.genId());
         root.setBackgroundColor(ThemeManager.bgColor(this));
 
         // Шапка (95dp)
         LinearLayout header = new LinearLayout(this);
+        headerView = header;
         header.setId(ThemeManager.genId());
         header.setOrientation(LinearLayout.VERTICAL);
         header.setPadding(0, ThemeManager.dp(this, 10), 0, 0);
@@ -448,9 +479,11 @@ public class MainActivity extends Activity {
         channelsAdapter = new ChatListAdapter(channelsList);
 
         chatsListView = makeChatListView(chatsAdapter);
+        groupsListView = makeChatListView(groupsAdapter);
+        channelsListView = makeChatListView(channelsAdapter);
         pivotView.addView(chatsListView);
-        pivotView.addView(makeChatListView(groupsAdapter));
-        pivotView.addView(makeChatListView(channelsAdapter));
+        pivotView.addView(groupsListView);
+        pivotView.addView(channelsListView);
         pivotView.addView(buildProfileTab());
         pivotView.addView(buildSettingsTab());
 
@@ -468,6 +501,20 @@ public class MainActivity extends Activity {
             @Override
             public void onPageSelected(int position) {
                 currentPage = position;
+                if (!continuumReturnActive) {
+                    ViewGroup vg = getActiveTabContainer();
+                    if (vg != null) {
+                        vg.setAlpha(1f);
+                        for (int ci = 0; ci < vg.getChildCount(); ci++) {
+                            View rc = vg.getChildAt(ci);
+                            if (rc != null && rc.getAlpha() < 0.05f) {
+                                rc.setAlpha(1f);
+                                rc.setRotationY(0f);
+                                rc.setTranslationX(0f);
+                            }
+                        }
+                    }
+                }
                 updateTabHeaders();
                 updateDynamicBottomButton();
                 if (position == 3 && !profLoaded) loadMyProfile();
@@ -478,6 +525,7 @@ public class MainActivity extends Activity {
         plp.addRule(RelativeLayout.BELOW, header.getId());
         plp.addRule(RelativeLayout.ABOVE, bottomBar.getId());
         root.addView(pivotView, plp);
+        if (bottomBar != null) bottomBar.bringToFront();
 
         if (!ThemeManager.isLegacyAnimations(this)) {
             header.setAlpha(0f);
@@ -486,9 +534,12 @@ public class MainActivity extends Activity {
                 public void onGlobalLayout() {
                     if (header.getHeight() <= 0) return;
                     header.getViewTreeObserver().removeOnGlobalLayoutListener(this);
-                    header.setAlpha(1f);
-                    com.metrogram.app.ui.MetroTurnstile.playEnter(
-                        java.util.Arrays.asList((View) appTitleTv, (View) pivotHeaderRow), 40, 35);
+                    if (!headerInitTurnstileDone) {
+                        headerInitTurnstileDone = true;
+                        header.setAlpha(1f);
+                        com.metrogram.app.ui.MetroTurnstile.playEnter(
+                            java.util.Collections.singletonList((View) headerView), 10, 0);
+                    }
                 }
             });
         }
@@ -670,7 +721,7 @@ public class MainActivity extends Activity {
                 intent.putExtra("title", it.title);
                 intent.putExtra("type", it.type);
                 attachPendingShareExtras(intent);
-                startActivity(intent);
+                openChatWithContinuum(lv, view, it, intent);
             }
         });
         lv.setOnItemLongClickListener((parent, view, pos, id) -> {
@@ -687,6 +738,7 @@ public class MainActivity extends Activity {
     private View buildProfileTab() {
         ScrollView sv = new ScrollView(this);
         LinearLayout box = new LinearLayout(this);
+        profileTabBox = box;
         box.setOrientation(LinearLayout.VERTICAL);
         int p = ThemeManager.dp(this, 16);
         box.setPadding(p, p, p, p);
@@ -745,6 +797,7 @@ public class MainActivity extends Activity {
     private View buildSettingsTab() {
         ScrollView sv = new ScrollView(this);
         LinearLayout box = new LinearLayout(this);
+        settingsTabBox = box;
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(ThemeManager.dp(this, 16), ThemeManager.dp(this, 6), ThemeManager.dp(this, 16), ThemeManager.dp(this, 16));
 
@@ -951,11 +1004,12 @@ public class MainActivity extends Activity {
         TextView t2 = new TextView(this);
         t2.setText(sub);
         t2.setTextSize(ThemeManager.sp(this, 13));
-        t2.setTextColor(ThemeManager.getAccentColor(this));
+        t2.setTextColor(ThemeManager.subTextColor(this));
 
         row.addView(t1);
         row.addView(t2);
         row.setOnClickListener(l);
+        com.metrogram.app.ui.MetroTilt.attach(row);
         return row;
     }
 
@@ -1191,16 +1245,411 @@ public class MainActivity extends Activity {
         chatsAdapter.notifyDataSetChanged();
         groupsAdapter.notifyDataSetChanged();
         channelsAdapter.notifyDataSetChanged();
+        if (!initialHomeTurnstileDone && (!chatsList.isEmpty() || !groupsList.isEmpty() || !channelsList.isEmpty())) {
+            initialHomeTurnstileDone = true;
+            if (!ThemeManager.isLegacyAnimations(this)) {
+                playHomeTurnstile();
+            }
+        }
+    }
+
+    private void cleanupChatOpenTransition() {
+        if (activeGhostTitle != null) {
+            if (activeGhostTitle.getParent() instanceof ViewGroup) {
+                ((ViewGroup) activeGhostTitle.getParent()).removeView(activeGhostTitle);
+            }
+            activeGhostTitle = null;
+        }
+        continuumReturnActive = false;
+        if (headerView != null) {
+            headerView.animate().cancel();
+            headerView.setAlpha(1f);
+            headerView.setRotationY(0f);
+            headerView.setTranslationX(0f);
+        }
+        ViewGroup[] ctrs = {chatsListView, groupsListView, channelsListView, profileTabBox, settingsTabBox};
+        for (ViewGroup cg : ctrs) {
+            if (cg != null) cg.setAlpha(1f);
+        }
+        ListView[] lvs = {chatsListView, groupsListView, channelsListView};
+        for (ListView lv : lvs) {
+            if (lv == null) continue;
+            for (int i = 0; i < lv.getChildCount(); i++) {
+                View ch = lv.getChildAt(i);
+                if (ch == null) continue;
+                ch.animate().cancel();
+                ch.setAlpha(1f);
+                ch.setRotationY(0f);
+                ch.setTranslationX(0f);
+                Object tag = ch.getTag();
+                if (tag instanceof ViewHolder) {
+                    ViewHolder vh = (ViewHolder) tag;
+                    if (vh.av != null) { vh.av.animate().cancel(); vh.av.setAlpha(1f); }
+                    if (vh.title != null) { vh.title.animate().cancel(); vh.title.setAlpha(1f); }
+                    if (vh.prev != null) { vh.prev.animate().cancel(); vh.prev.setAlpha(1f); }
+                    if (vh.pin != null) { vh.pin.animate().cancel(); vh.pin.setAlpha(1f); }
+                    if (vh.unread != null) { vh.unread.animate().cancel(); vh.unread.setAlpha(1f); }
+                }
+            }
+        }
+    }
+
+    private void openChatWithContinuum(ListView lv, View tappedRow, ChatItem it, Intent intent) {
+        if (launchingChild) return;
+        if (ThemeManager.isLegacyAnimations(this) || rootView == null || tappedRow == null || !(tappedRow.getTag() instanceof ViewHolder)) {
+            startActivity(intent);
+            return;
+        }
+        launchingChild = true;
+        ThemeManager.captureBackdrop(MainActivity.this);
+        final ViewHolder vh = (ViewHolder) tappedRow.getTag();
+
+        // 1. Measure start position of the tapped chat title in rootView coordinates
+        int[] rootLoc = new int[2];
+        int[] titleLoc = new int[2];
+        rootView.getLocationOnScreen(rootLoc);
+        vh.title.getLocationOnScreen(titleLoc);
+        final float startX = titleLoc[0] - rootLoc[0];
+        final float startY = titleLoc[1] - rootLoc[1];
+        pendingContinuumReturn = true;
+        lastContinuumCid = it.cid;
+        lastContinuumTitle = it.title;
+        lastContinuumTitleX = startX;
+        lastContinuumTitleY = startY;
+        final float targetX = ThemeManager.dp(this, 16);
+        final float targetY = ThemeManager.dp(this, 18);
+        // Curved/circular Bezier arc sweeping gently outward on the way up to the header
+        final float ctrlX = Math.max(startX, targetX) + ThemeManager.dp(this, 56);
+        final float ctrlY = startY * 0.30f + targetY * 0.70f;
+
+        // 2. Spawn floating title ghost view inside rootView
+        cleanupChatOpenTransition();
+        final TextView ghost = new TextView(this);
+        ghost.setText(vh.title.getText());
+        ghost.setTextSize(ThemeManager.sp(this, 20));
+        ghost.setTypeface(ThemeManager.lightTypeface());
+        ghost.setTextColor(ThemeManager.textColor(this));
+        ghost.setSingleLine(true);
+        ghost.setEllipsize(TextUtils.TruncateAt.END);
+        ghost.setX(startX);
+        ghost.setY(startY);
+        int maxW = Math.max(ThemeManager.dp(this, 120), rootView.getWidth() - ThemeManager.dp(this, 32));
+        RelativeLayout.LayoutParams glp = new RelativeLayout.LayoutParams(maxW, -2);
+        rootView.addView(ghost, glp);
+        activeGhostTitle = ghost;
+
+        // Hide original title; fade out avatar, last message preview, pin & unread badge
+        vh.title.setAlpha(0f);
+        if (vh.av != null) vh.av.animate().alpha(0f).setDuration(200).start();
+        if (vh.prev != null) vh.prev.animate().alpha(0f).setDuration(180).start();
+        if (vh.pin != null) vh.pin.animate().alpha(0f).setDuration(160).start();
+        if (vh.unread != null) vh.unread.animate().alpha(0f).setDuration(160).start();
+
+        // 3. Turnstile exit header + all OTHER visible chat rows (tapped row stays!)
+        java.util.List<View> exitTargets = new java.util.ArrayList<>();
+        if (headerView != null && headerView.getVisibility() == View.VISIBLE) {
+            exitTargets.add(headerView);
+        }
+        for (int i = 0; i < lv.getChildCount(); i++) {
+            View ch = lv.getChildAt(i);
+            if (ch != null && ch != tappedRow && ch.getVisibility() == View.VISIBLE) {
+                exitTargets.add(ch);
+            }
+        }
+        if (bottomBar != null && !isTabletMode) {
+            com.metrogram.app.ui.MetroTurnstile.animateBarButtonsOut(bottomBar, null);
+        }
+        if (!exitTargets.isEmpty()) {
+            com.metrogram.app.ui.MetroTurnstile.playExit(exitTargets, null);
+        }
+
+        // 4. Two-phase circular arc:
+        //    Phase 1: original list-style title sweeps off the screen edge along a curved arc.
+        //    Phase 2: transformed WP8 Messaging header title (UPPERCASE, semibold, 19sp) arcs back in and lands on headerTitleTv spot.
+        // Enter chat: sweep RIGHT & UP off the edge, then back in from LEFT onto header
+        final float outCtrlX = startX + ThemeManager.dp(this, 72);
+        final float outCtrlY = Math.max(ThemeManager.dp(this, 8), startY * 0.45f);
+        final float outEndX = rootView.getWidth() + ThemeManager.dp(this, 40);
+        final float outEndY = -ThemeManager.dp(this, 42);
+
+        final float inStartX = -ThemeManager.dp(this, 90);
+        final float inStartY = -ThemeManager.dp(this, 24);
+        final float inCtrlX = ThemeManager.dp(this, 46);
+        final float inCtrlY = ThemeManager.dp(this, 26);
+        final float finalTargetX = ThemeManager.dp(this, 16);
+        final float finalTargetY = ThemeManager.dp(this, 16);
+
+        android.animation.ValueAnimator exitArc = android.animation.ValueAnimator.ofFloat(0f, 1f);
+        exitArc.setDuration(310);
+        exitArc.setInterpolator(com.metrogram.app.ui.MetroTurnstile.BROCKMANN_IN_EXPO);
+        exitArc.addUpdateListener(anim -> {
+            float t = (Float) anim.getAnimatedValue();
+            float inv = 1f - t;
+            float x = inv * inv * startX + 2f * inv * t * outCtrlX + t * t * outEndX;
+            float y = inv * inv * startY + 2f * inv * t * outCtrlY + t * t * outEndY;
+            ghost.setX(x);
+            ghost.setY(y);
+            ghost.setAlpha(1f - Math.max(0f, (t - 0.55f) / 0.45f));
+        });
+        exitArc.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(android.animation.Animator animation) {
+                if (isFinishing() || isDestroyed() || activeGhostTitle != ghost) return;
+                // Swap to exact ChatActivity WP8 Messaging header typography before re-entering
+                com.metrogram.app.util.AppleEmojiCatalog.applyEmojiSpans(
+                    MainActivity.this,
+                    ghost,
+                    it.title.toUpperCase(java.util.Locale.getDefault()),
+                    ThemeManager.dp(MainActivity.this, 20),
+                    ChatActivity.getTgEmojiMap()
+                );
+                ghost.setTextSize(ThemeManager.sp(MainActivity.this, 20));
+                ghost.setTypeface(ThemeManager.lightTypeface());
+                ghost.setIncludeFontPadding(false);
+                if (android.os.Build.VERSION.SDK_INT >= 21) ghost.setLetterSpacing(0f);
+                ghost.setX(inStartX);
+                ghost.setY(inStartY);
+                ghost.setAlpha(0f);
+
+                android.animation.ValueAnimator enterArc = android.animation.ValueAnimator.ofFloat(0f, 1f);
+                enterArc.setDuration(360);
+                enterArc.setInterpolator(com.metrogram.app.ui.MetroTurnstile.BROCKMANN_OUT_EXPO);
+                enterArc.addUpdateListener(anim2 -> {
+                    float t = (Float) anim2.getAnimatedValue();
+                    float inv = 1f - t;
+                    float x = inv * inv * inStartX + 2f * inv * t * inCtrlX + t * t * finalTargetX;
+                    float y = inv * inv * inStartY + 2f * inv * t * inCtrlY + t * t * finalTargetY;
+                    ghost.setX(x);
+                    ghost.setY(y);
+                    ghost.setAlpha(Math.min(1f, t * 2.2f));
+                });
+                enterArc.addListener(new android.animation.AnimatorListenerAdapter() {
+                    @Override
+                    public void onAnimationEnd(android.animation.Animator anim2) {
+                        if (isFinishing() || isDestroyed()) return;
+                        intent.putExtra("from_continuum", true);
+                        ThemeManager.lastScreenHadBottomBar = true;
+                        MainActivity.super.startActivityForResult(intent, -1, null);
+                        overridePendingTransition(0, 0);
+                    }
+                });
+                enterArc.start();
+            }
+        });
+        exitArc.start();
+    }
+
+    private void playContinuumReturnThenTurnstile() {
+        if (activeGhostTitle != null) return;
+        final ViewGroup activeContainer = getActiveTabContainer();
+        continuumReturnActive = true;
+        if (headerView != null) {
+            headerView.animate().cancel();
+            headerView.setAlpha(0f);
+        }
+        if (activeContainer != null) {
+            activeContainer.setAlpha(0f);
+            for (int i = 0; i < activeContainer.getChildCount(); i++) {
+                View ch = activeContainer.getChildAt(i);
+                if (ch != null) {
+                    ch.animate().cancel();
+                    ch.setAlpha(0f);
+                }
+            }
+        }
+
+        // Re-measure target row title if still visible; fallback to saved coordinates
+        float destX = lastContinuumTitleX;
+        float destY = lastContinuumTitleY;
+        if (activeContainer instanceof ListView && lastContinuumCid != null && !lastContinuumCid.isEmpty()) {
+            ListView lv = (ListView) activeContainer;
+            int[] rootLoc = new int[2];
+            int[] tLoc = new int[2];
+            rootView.getLocationOnScreen(rootLoc);
+            for (int i = 0; i < lv.getChildCount(); i++) {
+                View ch = lv.getChildAt(i);
+                if (ch != null && ch.getTag() instanceof ViewHolder) {
+                    ViewHolder vh = (ViewHolder) ch.getTag();
+                    if (vh.av != null && lastContinuumCid.equals(vh.av.getTag()) && vh.title != null) {
+                        vh.title.getLocationOnScreen(tLoc);
+                        destX = tLoc[0] - rootLoc[0];
+                        destY = tLoc[1] - rootLoc[1];
+                        break;
+                    }
+                }
+            }
+        }
+        final float finalDestX = destX;
+        final float finalDestY = destY;
+
+        final int scrW = rootView.getWidth() > 0 ? rootView.getWidth() : getResources().getDisplayMetrics().widthPixels;
+        final float startX = ThemeManager.dp(this, 16);
+        final float startY = ThemeManager.dp(this, 16);
+        // Exit chat: ONE continuous curve LEFT & DOWN from header onto its row (never vanishes/reappears!)
+        final float ctrlX = Math.min(startX, finalDestX) - ThemeManager.dp(this, 36);
+        final float ctrlY = startY * 0.40f + finalDestY * 0.60f;
+
+        final TextView ghost = new TextView(this);
+        com.metrogram.app.util.AppleEmojiCatalog.applyEmojiSpans(
+            this,
+            ghost,
+            lastContinuumTitle.toUpperCase(java.util.Locale.getDefault()),
+            ThemeManager.dp(this, 20),
+            ChatActivity.getTgEmojiMap()
+        );
+        ghost.setTextSize(ThemeManager.sp(this, 20));
+        ghost.setTypeface(ThemeManager.lightTypeface());
+        ghost.setIncludeFontPadding(false);
+        if (android.os.Build.VERSION.SDK_INT >= 21) ghost.setLetterSpacing(0f);
+        ghost.setTextColor(ThemeManager.textColor(this));
+        ghost.setSingleLine(true);
+        ghost.setEllipsize(TextUtils.TruncateAt.END);
+        ghost.setX(startX);
+        ghost.setY(startY);
+        ghost.setAlpha(1f);
+        int maxW = Math.max(ThemeManager.dp(this, 120), scrW - ThemeManager.dp(this, 32));
+        rootView.addView(ghost, new RelativeLayout.LayoutParams(maxW, -2));
+        activeGhostTitle = ghost;
+
+        final boolean[] swappedToListCase = {false};
+        android.animation.ValueAnimator returnArc = android.animation.ValueAnimator.ofFloat(0f, 1f);
+        returnArc.setDuration(380);
+        returnArc.setInterpolator(com.metrogram.app.ui.MetroTurnstile.BROCKMANN_OUT_EXPO);
+        returnArc.addUpdateListener(anim -> {
+            float t = (Float) anim.getAnimatedValue();
+            float inv = 1f - t;
+            float x = inv * inv * startX + 2f * inv * t * ctrlX + t * t * finalDestX;
+            float y = inv * inv * startY + 2f * inv * t * ctrlY + t * t * finalDestY;
+            ghost.setX(x);
+            ghost.setY(y);
+            if (!swappedToListCase[0] && t >= 0.45f) {
+                swappedToListCase[0] = true;
+                com.metrogram.app.util.AppleEmojiCatalog.applyEmojiSpans(
+                    MainActivity.this,
+                    ghost,
+                    NicknameFontHelper.format(MainActivity.this, lastContinuumTitle),
+                    ThemeManager.dp(MainActivity.this, 18),
+                    ChatActivity.getTgEmojiMap()
+                );
+            }
+        });
+        returnArc.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(android.animation.Animator anim2) {
+                if (isFinishing() || isDestroyed()) return;
+                if (activeGhostTitle == ghost) {
+                    if (ghost.getParent() instanceof ViewGroup) {
+                        ((ViewGroup) ghost.getParent()).removeView(ghost);
+                    }
+                    activeGhostTitle = null;
+                }
+                continuumReturnActive = false;
+                ViewGroup[] allCtrs = {chatsListView, groupsListView, channelsListView, profileTabBox, settingsTabBox};
+                for (ViewGroup cg : allCtrs) {
+                    if (cg == null) continue;
+                    cg.setAlpha(1f);
+                    if (cg != activeContainer) {
+                        for (int ci = 0; ci < cg.getChildCount(); ci++) {
+                            View rc = cg.getChildAt(ci);
+                            if (rc != null) {
+                                rc.animate().cancel();
+                                rc.setAlpha(1f);
+                                rc.setRotationY(0f);
+                                rc.setTranslationX(0f);
+                            }
+                        }
+                    }
+                }
+                java.util.List<View> targets = new java.util.ArrayList<>();
+                if (headerView != null && headerView.getHeight() > 0) {
+                    targets.add(headerView);
+                }
+                if (activeContainer != null && activeContainer.getChildCount() > 0) {
+                    int cnt = Math.min(32, activeContainer.getChildCount());
+                    for (int i = 0; i < cnt; i++) {
+                        View ch = activeContainer.getChildAt(i);
+                        if (ch != null && ch.getVisibility() == View.VISIBLE) targets.add(ch);
+                    }
+                }
+                if (activeContainer instanceof ListView && lastContinuumCid != null && !lastContinuumCid.isEmpty()) {
+                    ListView lv = (ListView) activeContainer;
+                    for (int i = 0; i < lv.getChildCount(); i++) {
+                        View ch = lv.getChildAt(i);
+                        if (ch != null && ch.getTag() instanceof ViewHolder) {
+                            ViewHolder vh = (ViewHolder) ch.getTag();
+                            if (vh.av != null && lastContinuumCid.equals(vh.av.getTag())) {
+                                targets.remove(ch);
+                                ch.setAlpha(1f);
+                                ch.setRotationY(0f);
+                                ch.setTranslationX(0f);
+                                if (vh.title != null) vh.title.setAlpha(1f);
+                                if (vh.av != null) vh.av.animate().alpha(1f).setDuration(180).start();
+                                if (vh.prev != null) vh.prev.animate().alpha(1f).setDuration(180).start();
+                                if (vh.pin != null) vh.pin.animate().alpha(1f).setDuration(180).start();
+                                if (vh.unread != null) vh.unread.animate().alpha(1f).setDuration(180).start();
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (!targets.isEmpty()) {
+                    com.metrogram.app.ui.MetroTurnstile.playEnter(targets, 0, 28);
+                }
+            }
+        });
+        returnArc.start();
+    }
+
+    private ViewGroup getActiveTabContainer() {
+        if (currentPage == 1) return groupsListView;
+        if (currentPage == 2) return channelsListView;
+        if (currentPage == 3) return profileTabBox;
+        if (currentPage == 4) return settingsTabBox;
+        return chatsListView;
     }
 
     private void playHomeTurnstile() {
-        if (appTitleTv != null && pivotHeaderRow != null) {
-            com.metrogram.app.ui.MetroTurnstile.playEnter(
-                java.util.Arrays.asList((View) appTitleTv, (View) pivotHeaderRow), 16, 35);
+        headerInitTurnstileDone = true;
+        final ViewGroup activeContainer = getActiveTabContainer();
+        if (headerView != null) {
+            headerView.animate().cancel();
+            headerView.setAlpha(0f);
         }
-        if (chatsListView != null) {
-            com.metrogram.app.ui.MetroTurnstile.playListRowsEnter(chatsListView, 50);
+        if (activeContainer != null) {
+            for (int i = 0; i < activeContainer.getChildCount(); i++) {
+                View ch = activeContainer.getChildAt(i);
+                if (ch != null) {
+                    ch.animate().cancel();
+                    ch.setAlpha(0f);
+                }
+            }
         }
+        // Delay slightly so the transition settles, then animate header + visible tab items
+        // (chats, groups, channels, profile, settings) in a single synchronized playEnter() call.
+        handler.postDelayed(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            java.util.List<View> targets = new java.util.ArrayList<>();
+            if (headerView != null && headerView.getHeight() > 0) {
+                targets.add(headerView);
+            }
+            if (activeContainer != null && activeContainer.getChildCount() > 0 && activeContainer.getHeight() > 0) {
+                int cnt = Math.min(32, activeContainer.getChildCount());
+                for (int i = 0; i < cnt; i++) {
+                    View ch = activeContainer.getChildAt(i);
+                    if (ch != null && ch.getVisibility() == View.VISIBLE) targets.add(ch);
+                }
+                if (!targets.isEmpty()) {
+                    com.metrogram.app.ui.MetroTurnstile.playEnter(targets, 0, 28);
+                }
+            } else {
+                if (!targets.isEmpty()) {
+                    com.metrogram.app.ui.MetroTurnstile.playEnter(targets, 0, 0);
+                }
+                if (activeContainer instanceof ListView) {
+                    com.metrogram.app.ui.MetroTurnstile.playListRowsEnter((ListView) activeContainer, 40);
+                }
+            }
+        }, 70);
     }
 
     private void loadHomeData() {
@@ -1413,17 +1862,31 @@ public class MainActivity extends Activity {
                 h = new ViewHolder();
                 h.row = row; h.av = av; h.title = tTv; h.prev = pTv; h.unread = uTv; h.pin = pinIv;
                 row.setTag(h);
+                com.metrogram.app.ui.MetroTilt.attach(row);
                 convertView = row;
             } else {
                 h = (ViewHolder) convertView.getTag();
             }
+
+            h.row.setAlpha((continuumReturnActive && parent == getActiveTabContainer()) ? 0f : 1f);
+            h.row.setRotationX(0f);
+            h.row.setRotationY(0f);
+            h.row.setScaleX(1f);
+            h.row.setScaleY(1f);
+            h.row.setTranslationX(0f);
+            h.av.setAlpha(1f);
+            h.title.setAlpha(1f);
+            h.prev.setAlpha(1f);
+            h.pin.setAlpha(1f);
+            h.unread.setAlpha(1f);
 
             ChatItem it = data.get(pos);
             int accent = ThemeManager.getAccentColor(MainActivity.this);
             com.metrogram.app.util.AppleEmojiCatalog.applyEmojiSpans(MainActivity.this, h.title, NicknameFontHelper.format(MainActivity.this, it.title), ThemeManager.dp(MainActivity.this, 18), ChatActivity.getTgEmojiMap());
             h.title.setTextColor(ThemeManager.textColor(MainActivity.this));
             com.metrogram.app.util.AppleEmojiCatalog.applyEmojiSpans(MainActivity.this, h.prev, it.preview, ThemeManager.dp(MainActivity.this, 15), ChatActivity.getTgEmojiMap());
-            h.prev.setTextColor(accent);
+            boolean hasUnread = (it.unreadCount > 0 || it.mentionsCount > 0);
+            h.prev.setTextColor(hasUnread ? accent : ThemeManager.subTextColor(MainActivity.this));
             h.av.setBackgroundColor(accent);
             if (!it.cid.equals(h.av.getTag())) {
                 h.av.setImageBitmap(ThemeManager.makeInitialAvatarBitmap(MainActivity.this, it.cid, it.title, 50));

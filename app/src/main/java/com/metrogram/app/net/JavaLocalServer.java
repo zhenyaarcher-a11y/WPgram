@@ -282,6 +282,8 @@ public class JavaLocalServer {
                 sendJson(out, 200, td.resolveLink(params.get("url")).toString());
             } else if ("/join_invite_link".equals(path)) {
                 sendJson(out, 200, td.joinByInviteLink(params.get("url")).toString());
+            } else if ("/send_bot_start".equals(path)) {
+                sendJson(out, 200, td.sendBotStartMessage(parseLong(params.get("id")), params.get("param")).toString());
             } else if ("/get_language_packs".equals(path)) {
                 sendJson(out, 200, td.getLanguagePacks().toString());
             } else if ("/apply_language_pack".equals(path)) {

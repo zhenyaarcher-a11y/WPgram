@@ -10,7 +10,7 @@ import com.metrogram.app.util.ThemeManager;
 
 public class MetroGlyphView extends View {
     public enum Glyph {
-        CLOCK, CHECK, CLOSE, MENU, BOT_KB, BACKSPACE, NOTE, FLAME
+        CLOCK, CHECK, CLOSE, MENU, BOT_KB, BACKSPACE, NOTE, FLAME, PLUS, CHEVRON_DOWN, CHEVRON_RIGHT
     }
 
     private final Glyph glyph;
@@ -104,6 +104,27 @@ public class MetroGlyphView extends View {
                 fl.cubicTo(cx - d * 0.72f, cy + d * 0.35f, cx - d * 0.58f, cy - d * 0.35f, cx, cy - d * 0.92f);
                 fl.close();
                 c.drawPath(fl, fillP);
+                break;
+            }
+            case PLUS: {
+                c.drawLine(cx - d * 0.65f, cy, cx + d * 0.65f, cy, p);
+                c.drawLine(cx, cy - d * 0.65f, cx, cy + d * 0.65f, p);
+                break;
+            }
+            case CHEVRON_DOWN: {
+                Path cd = new Path();
+                cd.moveTo(cx - d * 0.58f, cy - d * 0.25f);
+                cd.lineTo(cx, cy + d * 0.35f);
+                cd.lineTo(cx + d * 0.58f, cy - d * 0.25f);
+                c.drawPath(cd, p);
+                break;
+            }
+            case CHEVRON_RIGHT: {
+                Path cr = new Path();
+                cr.moveTo(cx - d * 0.25f, cy - d * 0.58f);
+                cr.lineTo(cx + d * 0.35f, cy);
+                cr.lineTo(cx - d * 0.25f, cy + d * 0.58f);
+                c.drawPath(cr, p);
                 break;
             }
         }

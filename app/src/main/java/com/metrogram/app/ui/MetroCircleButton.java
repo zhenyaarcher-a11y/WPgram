@@ -34,6 +34,7 @@ public class MetroCircleButton extends View {
         super(context);
         this.icon = icon;
         refreshTheme();
+        MetroTilt.attach(this);
     }
 
     public void setIcon(IconType icon) {

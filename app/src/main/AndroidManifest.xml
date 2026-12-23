@@ -92,6 +92,7 @@
         <activity android:name=".NotificationsActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" />
         <activity android:name=".ChatSettingsActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" />
         <activity android:name=".ThemeActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" />
+        <activity android:name=".AccentPickerActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".LanguageActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" />
         <activity android:name=".StorageActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" />
         <activity android:name=".EditProfileActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" android:windowSoftInputMode="adjustResize" />

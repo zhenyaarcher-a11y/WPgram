@@ -49,7 +49,7 @@ public class GalleryPickerActivity extends SwipeBackActivity {
     private String chatId;
     private final List<MediaItem> allMedia = new ArrayList<>();
     private final List<MediaItem> selected = new ArrayList<>();
-    private final android.util.LruCache<String, Bitmap> thumbCache = new android.util.LruCache<String, Bitmap>(6144) {
+    private final android.util.LruCache<String, Bitmap> thumbCache = new android.util.LruCache<String, Bitmap>(android.os.Build.VERSION.SDK_INT <= 22 ? 2048 : 6144) {
         @Override protected int sizeOf(String k, Bitmap v) { return Math.max(1, v.getByteCount() / 1024); }
     };
     private final ExecutorService thumbPool = Executors.newFixedThreadPool(4);

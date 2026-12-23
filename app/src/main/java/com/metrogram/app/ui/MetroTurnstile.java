@@ -6,7 +6,9 @@ import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.animation.AccelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
+import android.os.Build;
 import android.view.animation.Interpolator;
+import android.view.animation.PathInterpolator;
 import android.widget.ListView;
 import com.metrogram.app.util.ThemeManager;
 import java.util.ArrayList;
@@ -27,6 +29,15 @@ public final class MetroTurnstile {
         }
     };
 
+    // Exact brockmann-flutter curves (lib/src/motion.dart)
+    public static final Interpolator BROCKMANN_OUT_EXPO = Build.VERSION.SDK_INT >= 21
+        ? new PathInterpolator(0.16f, 1f, 0.3f, 1f)
+        : EASE_OUT_QUINT;
+
+    public static final Interpolator BROCKMANN_IN_EXPO = Build.VERSION.SDK_INT >= 21
+        ? new PathInterpolator(0.7f, 0f, 0.84f, 0f)
+        : new AccelerateInterpolator(1.8f);
+
     private MetroTurnstile() {}
 
     public static void playEnter(List<View> views, int baseDelayMs, int stepDelayMs) {
@@ -42,30 +53,45 @@ public final class MetroTurnstile {
             }
             return;
         }
-        float camDist = 3200f * ctx.getResources().getDisplayMetrics().density;
-        float shiftX = ThemeManager.dp(ctx, 22);
-        Interpolator interp = EASE_OUT_QUINT;
-        int count = Math.min(MAX_ITEMS, views.size());
-        for (int i = 0; i < count; i++) {
+        // Android +Z points toward the viewer, so opposite sign from Flutter pushes the
+        // far edge AWAY from the camera (no stretching/bloating):
+        // pivotX=0 -> +35° -> 0°; pivotX=width -> -35° -> 0°.
+        float camDist = 2400f * ctx.getResources().getDisplayMetrics().density;
+        float maxPivotY = ctx.getResources().getDisplayMetrics().heightPixels * 0.5f;
+        float shiftFirst = ThemeManager.dp(ctx, 26);
+        float shiftRest = ThemeManager.dp(ctx, 20);
+        Interpolator interp = BROCKMANN_OUT_EXPO;
+        boolean useLayer = Build.VERSION.SDK_INT >= 23;
+        int maxCount = useLayer ? Math.min(MAX_ITEMS, views.size()) : Math.min(8, views.size());
+        for (int i = 0; i < views.size(); i++) {
             final View v = views.get(i);
             if (v == null || v.getVisibility() != View.VISIBLE) continue;
-            boolean fromRight = (v.getTag() instanceof Boolean) && ((Boolean) v.getTag()).booleanValue();
             v.animate().cancel();
+            if (i >= maxCount) {
+                v.setAlpha(1f);
+                v.setRotationY(0f);
+                v.setTranslationX(0f);
+                continue;
+            }
+            boolean fromRight = (v.getTag() instanceof Boolean) && ((Boolean) v.getTag()).booleanValue();
+            float shiftX = (i == 0 ? shiftFirst : shiftRest);
             v.setPivotX(fromRight ? Math.max(1f, v.getWidth()) : 0f);
-            v.setPivotY(Math.max(1f, v.getHeight() * 0.5f));
+            v.setPivotY(Math.min(maxPivotY, Math.max(1f, v.getHeight() * 0.5f)));
             v.setCameraDistance(camDist);
-            v.setRotationY(fromRight ? -72f : 72f);
+            v.setRotationY(fromRight ? -40f : 40f);
             v.setAlpha(0f);
             v.setTranslationX(fromRight ? -shiftX : shiftX);
-            v.animate()
+            long stagger = Math.min(i, 7) * (long) Math.max(stepDelayMs, 0);
+            if (stagger > 280L) stagger = 280L;
+            android.view.ViewPropertyAnimator anim = v.animate()
                 .rotationY(0f)
                 .alpha(1f)
                 .translationX(0f)
-                .setDuration(420)
-                .setStartDelay(baseDelayMs + Math.min(1100L, (long) i * stepDelayMs))
-                .setInterpolator(interp)
-                .withLayer()
-                .start();
+                .setDuration(300)
+                .setStartDelay(baseDelayMs + stagger)
+                .setInterpolator(interp);
+            if (useLayer) anim.withLayer();
+            anim.start();
         }
     }
 
@@ -79,33 +105,37 @@ public final class MetroTurnstile {
             if (onDone != null) onDone.run();
             return;
         }
+        // Around left hinge (pivotX=0), positive rotationY swings the right edge AWAY from the camera.
+        // Safe camDist + clamped pivotY keeps rows level; skip .withLayer() on API <= 22 to avoid GPU stutter.
         float camDist = 3200f * ctx.getResources().getDisplayMetrics().density;
+        float maxPivotY = ctx.getResources().getDisplayMetrics().heightPixels * 0.5f;
         float shiftX = -ThemeManager.dp(ctx, 14);
-        AccelerateInterpolator interp = new AccelerateInterpolator(1.5f);
-        int count = Math.min(MAX_ITEMS, views.size());
+        Interpolator interp = BROCKMANN_IN_EXPO;
+        boolean useLayer = Build.VERSION.SDK_INT >= 23;
+        int count = Math.min(useLayer ? MAX_ITEMS : 12, views.size());
         long maxDelay = 0L;
         for (int i = 0; i < count; i++) {
             View v = views.get(i);
             if (v == null || v.getVisibility() != View.VISIBLE) continue;
             v.animate().cancel();
             v.setPivotX(0f);
-            v.setPivotY(Math.max(1f, v.getHeight() * 0.5f));
+            v.setPivotY(Math.min(maxPivotY, Math.max(1f, v.getHeight() * 0.5f)));
             v.setCameraDistance(camDist);
-            long d = Math.min(180L, (long) i * 14L);
+            long d = Math.min(i, 7) * 20L;
             if (d > maxDelay) maxDelay = d;
-            v.animate()
-                .rotationY(-80f)
+            android.view.ViewPropertyAnimator anim = v.animate()
+                .rotationY(45f)
                 .alpha(0f)
                 .translationX(shiftX)
-                .setDuration(220)
+                .setDuration(250)
                 .setStartDelay(d)
-                .setInterpolator(interp)
-                .withLayer()
-                .start();
+                .setInterpolator(interp);
+            if (useLayer) anim.withLayer();
+            anim.start();
         }
         views.get(0).postDelayed(() -> {
             if (onDone != null) onDone.run();
-        }, maxDelay + 225L);
+        }, maxDelay + 255L);
     }
 
     private static List<View> collectBarItems(ViewGroup bar) {
@@ -314,6 +344,6 @@ public final class MetroTurnstile {
             View ch = lv.getChildAt(i);
             if (ch != null) rows.add(ch);
         }
-        playEnter(rows, baseDelayMs, 48);
+        playEnter(rows, baseDelayMs, 40);
     }
 }

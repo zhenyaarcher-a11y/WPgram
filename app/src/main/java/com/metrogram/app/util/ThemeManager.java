@@ -13,7 +13,7 @@ public class ThemeManager {
     private static final String PREFS = "metrogram_prefs";
 
     public static final String[][] ACCENTS = {
-        {"#a4c639", "Лаймовый", "Lime"},
+        {"#a3c410", "Лаймовый", "Lime"},
         {"#60a917", "Зеленый", "Green"},
         {"#008a00", "Изумрудный", "Emerald"},
         {"#00aba9", "Бирюзовый", "Teal"},
@@ -41,6 +41,10 @@ public class ThemeManager {
 
     public static int getAccentColor(Context c) {
         String hex = prefs(c).getString("accent_hex", "#0050b3");
+        if ("#a4c639".equalsIgnoreCase(hex)) {
+            hex = "#a3c410";
+            prefs(c).edit().putString("accent_hex", hex).apply();
+        }
         try { return Color.parseColor(hex); } catch (Exception e) { return 0xFF0050B3; }
     }
 
@@ -193,8 +197,48 @@ public class ThemeManager {
 
     private static android.graphics.Typeface LIGHT_TF;
     private static android.graphics.Typeface SEMIBOLD_TF;
-    private static android.graphics.Typeface GEIST_TF;
+    private static android.graphics.Typeface BLACK_TF;
+    private static android.graphics.Typeface SEGOE_TF;
+    private static android.graphics.Typeface SEGOE_SEMILIGHT_TF;
+    private static android.graphics.Typeface SEGOE_SEMIBOLD_TF;
+    private static android.graphics.Typeface SEGOE_BLACK_TF;
+    private static boolean SEGOE_CHECKED;
+    private static boolean SEGOE_AVAILABLE;
     private static android.graphics.Typeface GEIST_MONO_TF;
+
+    private static final String[] SEGOE_REGULAR_PATHS = {
+        "fonts/SegoeWP.ttf",
+        "fonts/SegoeWP-Regular.ttf",
+        "fonts/SegoeUI.ttf",
+        "fonts/segoeui.ttf"
+    };
+    private static final String[] SEGOE_SEMILIGHT_PATHS = {
+        "fonts/SegoeWP-Semilight.ttf",
+        "fonts/SegoeWP-SemiLight.ttf",
+        "fonts/segoeuisl.ttf",
+        "fonts/SegoeUI-Light.ttf"
+    };
+    private static final String[] SEGOE_SEMIBOLD_PATHS = {
+        "fonts/SegoeWP-Semibold.ttf",
+        "fonts/SegoeWP-SemiBold.ttf",
+        "fonts/seguisb.ttf",
+        "fonts/SegoeUI-Semibold.ttf"
+    };
+    private static final String[] SEGOE_BLACK_PATHS = {
+        "fonts/SegoeWP-Black.ttf",
+        "fonts/seguibl.ttf",
+        "fonts/SegoeUI-Black.ttf"
+    };
+
+    private static android.graphics.Typeface loadFirstAssetFont(Context c, String... paths) {
+        if (c == null || paths == null) return null;
+        for (int i = 0; i < paths.length; i++) {
+            try {
+                return android.graphics.Typeface.createFromAsset(c.getAssets(), paths[i]);
+            } catch (Exception ignored) {}
+        }
+        return null;
+    }
 
     public static android.graphics.Typeface lightTypeface() {
         if (LIGHT_TF == null) LIGHT_TF = android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL);
@@ -206,25 +250,82 @@ public class ThemeManager {
         return SEMIBOLD_TF;
     }
 
-    public static boolean isGeistFont(Context c) {
-        return c != null && prefs(c).getBoolean("use_geist_font", false);
+    public static android.graphics.Typeface blackTypeface() {
+        if (BLACK_TF == null) BLACK_TF = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD);
+        return BLACK_TF;
     }
 
-    public static void setGeistFont(Context c, boolean enabled) {
-        if (c != null) prefs(c).edit().putBoolean("use_geist_font", enabled).apply();
+    public static boolean isSegoeFont(Context c) {
+        return c != null && prefs(c).getBoolean("use_segoe_font", false);
+    }
+
+    public static void setSegoeFont(Context c, boolean enabled) {
+        if (c != null) prefs(c).edit().putBoolean("use_segoe_font", enabled).apply();
+    }
+
+    public static boolean hasSegoeFontAsset(Context c) {
+        if (c == null) return false;
+        if (SEGOE_CHECKED) return SEGOE_AVAILABLE;
+        SEGOE_CHECKED = true;
+        try {
+            String[] list = c.getAssets().list("fonts");
+            if (list != null) {
+                for (int i = 0; i < list.length; i++) {
+                    String lower = list[i].toLowerCase(java.util.Locale.US);
+                    if (lower.startsWith("segoe") && (lower.endsWith(".ttf") || lower.endsWith(".otf"))) {
+                        SEGOE_AVAILABLE = true;
+                        break;
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return SEGOE_AVAILABLE;
     }
 
     public static android.graphics.Typeface uiTypeface(Context c) {
-        return isGeistFont(c) ? geistTypeface(c) : lightTypeface();
+        return isSegoeFont(c) ? segoeSemiLightTypeface(c) : lightTypeface();
+    }
+
+    public static android.graphics.Typeface segoeTypeface(Context c) {
+        if (SEGOE_TF == null && c != null) {
+            SEGOE_TF = loadFirstAssetFont(c, SEGOE_REGULAR_PATHS);
+        }
+        return SEGOE_TF != null ? SEGOE_TF : lightTypeface();
+    }
+
+    public static android.graphics.Typeface segoeSemiLightTypeface(Context c) {
+        if (SEGOE_SEMILIGHT_TF == null && c != null) {
+            SEGOE_SEMILIGHT_TF = loadFirstAssetFont(c, SEGOE_SEMILIGHT_PATHS);
+        }
+        if (SEGOE_SEMILIGHT_TF != null) return SEGOE_SEMILIGHT_TF;
+        return segoeTypeface(c);
+    }
+
+    public static android.graphics.Typeface segoeSemiBoldTypeface(Context c) {
+        if (SEGOE_SEMIBOLD_TF == null && c != null) {
+            SEGOE_SEMIBOLD_TF = loadFirstAssetFont(c, SEGOE_SEMIBOLD_PATHS);
+        }
+        return SEGOE_SEMIBOLD_TF != null ? SEGOE_SEMIBOLD_TF : semiboldTypeface();
+    }
+
+    public static android.graphics.Typeface segoeBlackTypeface(Context c) {
+        if (SEGOE_BLACK_TF == null && c != null) {
+            SEGOE_BLACK_TF = loadFirstAssetFont(c, SEGOE_BLACK_PATHS);
+        }
+        return SEGOE_BLACK_TF != null ? SEGOE_BLACK_TF : blackTypeface();
+    }
+
+    /** Legacy wrappers kept for compatibility; delegate to Segoe UI / WP. */
+    public static boolean isGeistFont(Context c) {
+        return isSegoeFont(c);
+    }
+
+    public static void setGeistFont(Context c, boolean enabled) {
+        setSegoeFont(c, enabled);
     }
 
     public static android.graphics.Typeface geistTypeface(Context c) {
-        if (GEIST_TF == null && c != null) {
-            try {
-                GEIST_TF = android.graphics.Typeface.createFromAsset(c.getAssets(), "fonts/Geist.ttf");
-            } catch (Exception ignored) {}
-        }
-        return GEIST_TF != null ? GEIST_TF : lightTypeface();
+        return segoeSemiLightTypeface(c);
     }
 
     public static android.graphics.Typeface geistMonoTypeface(Context c) {
@@ -336,7 +437,8 @@ public class ThemeManager {
             int h = v.getHeight();
             if (w <= 0 || h <= 0) return;
 
-            float sharpScale = 0.50f;
+            boolean lowApi = (Build.VERSION.SDK_INT <= 22);
+            float sharpScale = lowApi ? 0.28f : 0.50f;
             int sw = Math.max(1, Math.round(w * sharpScale));
             int sh = Math.max(1, Math.round(h * sharpScale));
             android.graphics.Bitmap sharp = android.graphics.Bitmap.createBitmap(sw, sh, android.graphics.Bitmap.Config.RGB_565);
@@ -345,7 +447,7 @@ public class ThemeManager {
             cs.scale(sharpScale, sharpScale);
             v.draw(cs);
 
-            float blurScale = 0.20f;
+            float blurScale = lowApi ? 0.14f : 0.20f;
             int bw = Math.max(1, Math.round(w * blurScale));
             int bh = Math.max(1, Math.round(h * blurScale));
             android.graphics.Bitmap blurred = android.graphics.Bitmap.createBitmap(bw, bh, android.graphics.Bitmap.Config.ARGB_8888);
@@ -356,7 +458,8 @@ public class ThemeManager {
             fastBoxBlur(blurred, 8);
 
             BACKDROPS.add(new BackdropPair(sharp, blurred));
-            if (BACKDROPS.size() > 6) {
+            int maxBackdrops = (Build.VERSION.SDK_INT <= 22) ? 2 : 6;
+            while (BACKDROPS.size() > maxBackdrops) {
                 BackdropPair old = BACKDROPS.remove(0);
                 if (old != null) {
                     // let GC collect
@@ -386,6 +489,10 @@ public class ThemeManager {
     public static void removeBackdrop(BackdropPair target) {
         if (target == null) return;
         BACKDROPS.remove(target);
+    }
+
+    public static void clearBackdrops() {
+        try { BACKDROPS.clear(); } catch (Throwable ignored) {}
     }
 
     private static void fastBoxBlur(android.graphics.Bitmap bmp, int radius) {

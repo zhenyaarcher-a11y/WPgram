@@ -46,7 +46,7 @@ public class ChatSettingsActivity extends SwipeBackActivity {
         back.setOnClickListener(v -> finish());
         top.addView(back, new LinearLayout.LayoutParams(ThemeManager.dp(this, 32), ThemeManager.dp(this, 32)));
         TextView hdr = new TextView(this);
-        hdr.setText(Strings.get(this, "chat_settings"));
+        hdr.setText(Strings.get(this, "chat_settings").toLowerCase(java.util.Locale.getDefault()));
         hdr.setTextSize(ThemeManager.sp(this, 17));
         hdr.setTextColor(ThemeManager.textColor(this));
         hdr.setPadding(ThemeManager.dp(this, 12), 0, 0, 0);
@@ -61,23 +61,6 @@ public class ChatSettingsActivity extends SwipeBackActivity {
 
         box.addView(makeSettingRow(Strings.get(this, "theme"), ThemeManager.getAccentName(this),
             v -> startActivity(new Intent(this, ThemeActivity.class))));
-
-        String curStyleLabel = ThemeManager.isWindowsMobileChatStyle(this)
-            ? Strings.get(this, "chat_style_wm") : Strings.get(this, "chat_style_default");
-        box.addView(makeSettingRow(Strings.get(this, "chat_style"), curStyleLabel, v -> {
-            final String[] labels = {
-                Strings.get(this, "chat_style_default"),
-                Strings.get(this, "chat_style_wm")
-            };
-            final String[] vals = {"default", "wm"};
-            ThemeManager.alert(this)
-                .setTitle(Strings.get(this, "chat_style"))
-                .setItems(labels, (d, which) -> {
-                    ThemeManager.setChatStyle(this, vals[which]);
-                    recreate();
-                })
-                .show();
-        }));
 
         int scalePct = Math.round(ThemeManager.getUiScale(this) * 100);
         box.addView(makeSettingRow(Strings.get(this, "ui_scale"),
@@ -138,16 +121,25 @@ public class ChatSettingsActivity extends SwipeBackActivity {
         lglp.topMargin = ThemeManager.dp(this, 6);
         box.addView(legacyToggle, lglp);
 
-        MetroToggleSwitch geistToggle = new MetroToggleSwitch(this, Strings.isEn(this) ? "Geist UI font" : "Шрифт Geist (в интерфейсе)");
-        geistToggle.setTextSize(ThemeManager.sp(this, 16));
-        geistToggle.setChecked(ThemeManager.isGeistFont(this));
-        geistToggle.setOnCheckedChangeListener((b, checked) -> {
-            ThemeManager.setGeistFont(this, checked);
+        MetroToggleSwitch segoeToggle = new MetroToggleSwitch(this, Strings.isEn(this) ? "Segoe UI / WP font" : "Шрифт Segoe UI / WP (в интерфейсе)");
+        segoeToggle.setTextSize(ThemeManager.sp(this, 16));
+        segoeToggle.setChecked(ThemeManager.isSegoeFont(this));
+        segoeToggle.setOnCheckedChangeListener((b, checked) -> {
+            ThemeManager.setSegoeFont(this, checked);
+            if (checked && !ThemeManager.hasSegoeFontAsset(this)) {
+                android.widget.Toast.makeText(
+                    this,
+                    Strings.isEn(this)
+                        ? "Place SegoeWP-Semilight.ttf in assets/fonts/ (using fallback)"
+                        : "Добавьте SegoeWP-Semilight.ttf в assets/fonts/ (пока fallback)",
+                    android.widget.Toast.LENGTH_LONG
+                ).show();
+            }
             recreate();
         });
         LinearLayout.LayoutParams gflp = new LinearLayout.LayoutParams(-1, -2);
         gflp.topMargin = ThemeManager.dp(this, 6);
-        box.addView(geistToggle, gflp);
+        box.addView(segoeToggle, gflp);
 
         String qrTitle = Strings.isEn(this) ? "quick reaction (double tap)" : "быстрая реакция (двойной тап)";
         String curQr = ThemeManager.getQuickReaction(this);

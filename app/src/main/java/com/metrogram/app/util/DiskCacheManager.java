@@ -20,7 +20,10 @@ public class DiskCacheManager {
         cacheDir = new File(ctx.getFilesDir(), "metro_media_cache");
         if (!cacheDir.exists()) cacheDir.mkdirs();
         int maxKb = (int) (Runtime.getRuntime().maxMemory() / 1024) / 6;
-        memCache = new LruCache<String, Bitmap>(Math.min(24576, Math.max(4096, maxKb))) {
+        int capKb = (android.os.Build.VERSION.SDK_INT <= 22)
+            ? Math.min(8192, Math.max(2048, maxKb / 2))
+            : Math.min(24576, Math.max(4096, maxKb));
+        memCache = new LruCache<String, Bitmap>(capKb) {
             @Override
             protected int sizeOf(String key, Bitmap value) {
                 return value.getByteCount() / 1024;
@@ -71,6 +74,10 @@ public class DiskCacheManager {
         return ck == null ? null : memCache.get(ck);
     }
 
+    public void clearMemCache() {
+        try { memCache.evictAll(); } catch (Throwable ignored) {}
+    }
+
     public static Bitmap decodeFullSampled(byte[] data) {
         if (data == null || data.length == 0) return null;
         try {
@@ -79,10 +86,11 @@ public class DiskCacheManager {
             BitmapFactory.decodeByteArray(data, 0, data.length, bo);
             int max = Math.max(bo.outWidth, bo.outHeight);
             int sample = 1;
-            while (max / sample > 2560) sample *= 2;
+            int maxDim = (android.os.Build.VERSION.SDK_INT <= 22) ? 1280 : 2560;
+            while (max / sample > maxDim) sample *= 2;
             BitmapFactory.Options o = new BitmapFactory.Options();
             o.inSampleSize = sample;
-            o.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            o.inPreferredConfig = (android.os.Build.VERSION.SDK_INT <= 22) ? Bitmap.Config.RGB_565 : Bitmap.Config.ARGB_8888;
             try {
                 return BitmapFactory.decodeByteArray(data, 0, data.length, o);
             } catch (OutOfMemoryError oom) {
@@ -107,10 +115,11 @@ public class DiskCacheManager {
             BitmapFactory.decodeFile(f.getAbsolutePath(), bo);
             int max = Math.max(bo.outWidth, bo.outHeight);
             int sample = 1;
-            while (max / sample > 2560) sample *= 2;
+            int maxDim = (android.os.Build.VERSION.SDK_INT <= 22) ? 1280 : 2560;
+            while (max / sample > maxDim) sample *= 2;
             BitmapFactory.Options o = new BitmapFactory.Options();
             o.inSampleSize = sample;
-            o.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            o.inPreferredConfig = (android.os.Build.VERSION.SDK_INT <= 22) ? Bitmap.Config.RGB_565 : Bitmap.Config.ARGB_8888;
             try {
                 return BitmapFactory.decodeFile(f.getAbsolutePath(), o);
             } catch (OutOfMemoryError oom) {

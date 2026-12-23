@@ -3733,12 +3733,23 @@ public class TdLibEngine implements Client.ResultHandler {
     public JSONObject resolveLink(String rawUrl) {
         JSONObject out = new JSONObject();
         if (rawUrl == null || rawUrl.trim().isEmpty()) return out;
+        if (!"ready".equals(authStateName)) {
+            try { out.put("not_ready", true); } catch (Exception ignored) {}
+            return out;
+        }
         String u = rawUrl.trim();
-        if (!u.contains("://")) u = "https://" + u;
+        if (!u.startsWith("tg:") && !u.contains("://")) u = "https://" + u;
         try {
             android.net.Uri uri = android.net.Uri.parse(u);
             String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.US) : "";
             String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.US) : "";
+            if ("tg".equals(scheme) && host.isEmpty()) {
+                String ssp = uri.getSchemeSpecificPart();
+                if (ssp != null && !ssp.isEmpty()) {
+                    uri = android.net.Uri.parse("tg://" + ssp.replaceFirst("^/+", ""));
+                    host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.US) : "";
+                }
+            }
             if (host.startsWith("www.")) host = host.substring(4);
 
             String username = null;
@@ -3852,6 +3863,7 @@ public class TdLibEngine implements Client.ResultHandler {
                     out.put("title", ch.title != null ? ch.title : String.valueOf(directUserId));
                     out.put("type", chatTypeString(ch));
                     if (postServerId > 0) out.put("jump_msg_id", postServerId * 1048576L);
+                    if (startParam != null && !startParam.isEmpty()) out.put("start_param", startParam);
                 }
                 return out;
             }
@@ -3877,6 +3889,52 @@ public class TdLibEngine implements Client.ResultHandler {
                 }
             }
         } catch (Exception ignored) {}
+        return out;
+    }
+
+    public JSONObject sendBotStartMessage(long chatId, String parameter) {
+        JSONObject out = new JSONObject();
+        try {
+            if (chatId == 0) {
+                out.put("ok", false);
+                out.put("error", "Invalid chatId");
+                return out;
+            }
+            String param = parameter != null ? parameter.trim() : "";
+            long botUserId = chatId;
+            TdApi.Chat ch = chats.get(chatId);
+            if (ch == null) {
+                try { ch = (TdApi.Chat) callSync(new TdApi.GetChat(chatId), 4000); } catch (Exception ignored) {}
+            }
+            if (ch != null && ch.type instanceof TdApi.ChatTypePrivate) {
+                botUserId = ((TdApi.ChatTypePrivate) ch.type).userId;
+            }
+            TdApi.Object res = callSync(new TdApi.SendBotStartMessage(botUserId, chatId, param), 6000);
+            if (res instanceof TdApi.Message) {
+                out.put("ok", true);
+                return out;
+            }
+            String errMsg = (res instanceof TdApi.Error) ? ((TdApi.Error) res).message : "SendBotStartMessage failed";
+            if (param.isEmpty()) {
+                TdApi.InputMessageContent content = new TdApi.InputMessageText(
+                    new TdApi.FormattedText("/start", new TdApi.TextEntity[0]),
+                    new TdApi.LinkPreviewOptions(true, "", false, false, false),
+                    true
+                );
+                TdApi.Object fallback = callSync(new TdApi.SendMessage(chatId, null, null, null, null, content), 5000);
+                if (fallback instanceof TdApi.Message) {
+                    out.put("ok", true);
+                    return out;
+                }
+            }
+            out.put("ok", false);
+            out.put("error", errMsg);
+        } catch (Exception e) {
+            try {
+                out.put("ok", false);
+                out.put("error", e.getMessage() != null ? e.getMessage() : "error");
+            } catch (Exception ignored) {}
+        }
         return out;
     }
 

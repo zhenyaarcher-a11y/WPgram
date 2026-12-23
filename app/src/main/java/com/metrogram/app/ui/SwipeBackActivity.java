@@ -139,7 +139,10 @@ public class SwipeBackActivity extends Activity {
                 if (pb != null && isAncestor(ch, pb)) {
                     collectTurnstileTargets(ch, out, depth + 1);
                 } else if (ch instanceof android.widget.ScrollView
-                        || (depth == 0 && ch instanceof android.widget.LinearLayout && ((ViewGroup) ch).getChildCount() > 1 && i > 0)) {
+                        || (ch instanceof android.widget.LinearLayout
+                            && ((android.widget.LinearLayout) ch).getOrientation() == android.widget.LinearLayout.VERTICAL
+                            && ((ViewGroup) ch).getChildCount() > 1
+                            && (depth == 0 && i > 0 || ch.getHeight() > ch.getResources().getDisplayMetrics().heightPixels / 2))) {
                     collectTurnstileTargets(ch, out, depth + 1);
                 } else {
                     out.add(ch);
@@ -183,6 +186,10 @@ public class SwipeBackActivity extends Activity {
             setPreLayoutTargetsAlpha(root, pb, 1f);
             java.util.List<View> targets = new java.util.ArrayList<View>();
             collectTurnstileTargets(root, targets);
+            if (getIntent() != null && getIntent().getBooleanExtra("from_continuum", false) && targets.size() > 1) {
+                View hdr = targets.remove(0);
+                if (hdr != null) { hdr.setAlpha(1f); hdr.setRotationY(0f); hdr.setTranslationX(0f); }
+            }
             if (targets.isEmpty()) targets.add(root);
             MetroTurnstile.playEnter(targets, 16, 60);
             return;
@@ -196,6 +203,10 @@ public class SwipeBackActivity extends Activity {
                 setPreLayoutTargetsAlpha(root, pb, 1f);
                 java.util.List<View> targets = new java.util.ArrayList<View>();
                 collectTurnstileTargets(root, targets);
+                if (getIntent() != null && getIntent().getBooleanExtra("from_continuum", false) && targets.size() > 1) {
+                    View hdr = targets.remove(0);
+                    if (hdr != null) { hdr.setAlpha(1f); hdr.setRotationY(0f); hdr.setTranslationX(0f); }
+                }
                 if (targets.isEmpty()) targets.add(root);
                 MetroTurnstile.playEnter(targets, 16, 60);
             }
@@ -350,6 +361,7 @@ public class SwipeBackActivity extends Activity {
                 if (pb != null && !ThemeManager.isLegacyAnimations(this)) {
                     turnstileClosing = true;
                     MetroTurnstile.animateBarButtonsOut(pb, () -> {
+                        ThemeManager.pendingResumeTurnstile = true;
                         ensureMainBehindIfTaskRoot();
                         SwipeBackActivity.super.finish();
                         overridePendingTransition(0, 0);
@@ -363,10 +375,16 @@ public class SwipeBackActivity extends Activity {
                 }
                 java.util.List<View> targets = new java.util.ArrayList<View>();
                 collectTurnstileTargets(swipeRootView, targets);
+                // When returning to MainActivity via continuum arc, keep the header title steady
+                // so it doesn't play turnstile-exit AND then reappear for the arc animation.
+                if (getIntent() != null && getIntent().getBooleanExtra("from_continuum", false) && targets.size() > 1) {
+                    targets.remove(0);
+                }
                 if (targets.isEmpty()) targets.add(swipeRootView);
                 MetroTurnstile.playExit(targets, () -> {
+                    ThemeManager.pendingResumeTurnstile = true;
                     ensureMainBehindIfTaskRoot();
-                        SwipeBackActivity.super.finish();
+                    SwipeBackActivity.super.finish();
                     overridePendingTransition(0, 0);
                 });
                 return;

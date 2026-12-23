@@ -79,6 +79,9 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
     private LinearLayout titleWrap, topActionsWrap, replyBar, searchNavBar, normalFormBar, channelBottomBar, joinBottomBar, emojiPanel, attachMenu, stickerGridBox, emojiGridBox;
     private TextView btnJoinChat;
     private boolean isChatMember = true;
+    private boolean isBotChat = false;
+    private String pendingBotStartParam = "";
+    private boolean botStartTriggered = false;
     private TextView tabEmojiBtn, tabStickerBtn;
     private LinearLayout mentionPopup, mentionList, stickerCatRow, emojiCatRow;
     private android.widget.GridView emojiGridView, stickerGridView;
@@ -91,7 +94,7 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
     private final List<String> galPaths = new ArrayList<>();
     private final List<Boolean> galIsVid = new ArrayList<>();
     private final List<Integer> galSelectedIdx = new ArrayList<>();
-    private final android.util.LruCache<String, android.graphics.Bitmap> galThumbs = new android.util.LruCache<String, android.graphics.Bitmap>(6144) {
+    private final android.util.LruCache<String, android.graphics.Bitmap> galThumbs = new android.util.LruCache<String, android.graphics.Bitmap>(android.os.Build.VERSION.SDK_INT <= 22 ? 2048 : 6144) {
         @Override protected int sizeOf(String k, android.graphics.Bitmap v) { return Math.max(1, v.getByteCount() / 1024); }
     };
     private final java.util.concurrent.ExecutorService galPool = java.util.concurrent.Executors.newFixedThreadPool(4);
@@ -115,6 +118,8 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
     private EditText msgInput;
     private MetroBubbleLayout inputBubble;
     private LinearLayout wmInputRow;
+    private LinearLayout wmFooterWrap;
+    private LinearLayout bottomDockRef;
     private MetroCircleButton btnMore, btnScrollDown, btnMentions, btnDiscuss, btnSend;
     private boolean recordVideoNoteMode = false;
     private boolean recordingActive = false;
@@ -249,6 +254,7 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
     private long lastSendAt = 0;
 
     public static volatile long activeChatId = 0L;
+    private long chatEnterAnimUntilMs = 0L;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable pollTask = new Runnable() {
         @Override
@@ -297,6 +303,11 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
         if (initTid != null && !initTid.isEmpty()) activeThreadId = initTid;
         isCommentThread = getIntent().getBooleanExtra("is_comment_thread", false);
         pendingJumpMsgId = getIntent().getLongExtra("jump_msg_id", 0);
+        String initStart = getIntent().getStringExtra("start_param");
+        if (initStart != null && !initStart.trim().isEmpty()) {
+            pendingBotStartParam = initStart.trim();
+            isBotChat = true;
+        }
         if (chatTitle == null) chatTitle = (Strings.isEn(this) ? "CHAT" : "ЧАТ");
         lastKeyboardHeight = getSharedPreferences("metrogram_prefs", MODE_PRIVATE).getInt("kb_height", ThemeManager.dp(this, 260));
         buildUi();
@@ -313,7 +324,16 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
     }
 
     @Override
+    public void onLowMemory() {
+        super.onLowMemory();
+        try { galThumbs.evictAll(); } catch (Throwable ignored) {}
+        try { com.metrogram.app.util.DiskCacheManager.get(this).clearMemCache(); } catch (Throwable ignored) {}
+        try { ThemeManager.clearBackdrops(); } catch (Throwable ignored) {}
+    }
+
+    @Override
     protected void onDestroy() {
+        try { galThumbs.evictAll(); } catch (Throwable ignored) {}
         MetroAudioManager.removeListener(this);
         try { galThumbs.evictAll(); } catch (Exception ignored) {}
         super.onDestroy();
@@ -486,7 +506,10 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
         }
         int btnSz = ThemeManager.dp(this, 32);
         if (wm) {
-            inputBubble.setBubbleStyle(0xFFFFFFFF, MetroBubbleLayout.TailMode.OUT_BOTTOM_RIGHT);
+            boolean light = ThemeManager.isLight(this);
+            int wmBubbleBg = light ? ThemeManager.barColor(this) : 0xFFFFFFFF;
+            inputBubble.setOrientation(LinearLayout.VERTICAL);
+            inputBubble.setBubbleStyle(wmBubbleBg, MetroBubbleLayout.TailMode.OUT_BOTTOM_RIGHT);
             int pH = ThemeManager.dp(this, 9);
             int pV = ThemeManager.dp(this, 5);
             int tail = ThemeManager.dp(this, 7);
@@ -496,6 +519,15 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
             msgInput.setTextSize(ThemeManager.sp(this, 14));
             msgInput.setLineSpacing(0f, 0.92f);
             msgInput.setPadding(0, 0, 0, 0);
+            if (replyBar != null) {
+                if (replyBar.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) replyBar.getParent()).removeView(replyBar);
+                }
+                replyBar.setBackgroundColor(0x00000000);
+                replyBar.setPadding(0, ThemeManager.dp(this, 1), 0, ThemeManager.dp(this, 3));
+                if (replyInfoTv != null) replyInfoTv.setTextColor(0xFF333333);
+                inputBubble.addView(replyBar, 0, new LinearLayout.LayoutParams(-1, -2));
+            }
             wmInputRow.addView(inputBubble, new LinearLayout.LayoutParams(-1, -2));
 
             normalFormBar.setGravity(Gravity.CENTER);
@@ -526,6 +558,7 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
                 btnSend.setLayoutParams(lp);
             }
         } else {
+            inputBubble.setOrientation(LinearLayout.VERTICAL);
             inputBubble.setBubbleStyle(0x00000000, MetroBubbleLayout.TailMode.NONE);
             inputBubble.setPadding(0, 0, 0, 0);
             msgInput.setBackgroundColor(0xFFFFFFFF);
@@ -533,6 +566,15 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
             msgInput.setTextSize(ThemeManager.sp(this, 15));
             msgInput.setLineSpacing(0f, 1.0f);
             msgInput.setPadding(ThemeManager.dp(this, 8), ThemeManager.dp(this, 4), ThemeManager.dp(this, 8), ThemeManager.dp(this, 4));
+            if (replyBar != null && bottomDockRef != null) {
+                if (replyBar.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) replyBar.getParent()).removeView(replyBar);
+                }
+                replyBar.setBackgroundColor(ThemeManager.barColor(this));
+                replyBar.setPadding(ThemeManager.dp(this, 12), ThemeManager.dp(this, 6), ThemeManager.dp(this, 12), ThemeManager.dp(this, 6));
+                if (replyInfoTv != null) replyInfoTv.setTextColor(ThemeManager.textColor(this));
+                bottomDockRef.addView(replyBar, 0, new LinearLayout.LayoutParams(-1, -2));
+            }
             LinearLayout.LayoutParams inlp = new LinearLayout.LayoutParams(0, -2, 1f);
             inlp.rightMargin = ThemeManager.dp(this, 6);
             int idx = Math.min(1, normalFormBar.getChildCount());
@@ -595,28 +637,19 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
         RelativeLayout root = new RelativeLayout(this);
         root.setBackgroundColor(ThemeManager.bgColor(this));
         root.setFocusable(true);
-        root.setFocusableInTouchMode(true);
-        root.requestFocus();
+        root.setFocusableInTouchMode(false);
 
-        // 1. Верхняя панель 48dp
+        // 1. Верхняя панель в стиле Windows Phone Messaging (без кнопки назад)
         RelativeLayout topBar = new RelativeLayout(this);
         topBar.setId(ThemeManager.genId());
         topBar.setBackgroundColor(ThemeManager.bgColor(this));
-        topBar.setPadding(ThemeManager.dp(this, 10), ThemeManager.dp(this, 4), ThemeManager.dp(this, 10), ThemeManager.dp(this, 4));
-
-        MetroCircleButton btnBack = new MetroCircleButton(this, MetroCircleButton.IconType.BACK);
-        btnBack.setId(ThemeManager.genId());
-        btnBack.setOnClickListener(v -> finish());
-        if (isEmbedded) btnBack.setVisibility(View.GONE);
-        RelativeLayout.LayoutParams bklp = new RelativeLayout.LayoutParams(ThemeManager.dp(this, 32), ThemeManager.dp(this, 32));
-        bklp.addRule(RelativeLayout.CENTER_VERTICAL);
-        bklp.rightMargin = ThemeManager.dp(this, 10);
-        topBar.addView(btnBack, bklp);
+        topBar.setPadding(ThemeManager.dp(this, 16), ThemeManager.dp(this, 10), ThemeManager.dp(this, 12), ThemeManager.dp(this, 8));
+        topBar.setMinimumHeight(ThemeManager.dp(this, 52));
 
         btnMore = new MetroCircleButton(this, MetroCircleButton.IconType.MORE);
         btnMore.setId(ThemeManager.genId());
         btnMore.setOnClickListener(v -> openTopActions());
-        RelativeLayout.LayoutParams mrlp = new RelativeLayout.LayoutParams(ThemeManager.dp(this, 34), ThemeManager.dp(this, 34));
+        RelativeLayout.LayoutParams mrlp = new RelativeLayout.LayoutParams(ThemeManager.dp(this, 30), ThemeManager.dp(this, 30));
         mrlp.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
         mrlp.addRule(RelativeLayout.CENTER_VERTICAL);
         topBar.addView(btnMore, mrlp);
@@ -653,17 +686,20 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
             (getParent() != null ? getParent() : this).startActivityForResult(it, REQ_CHAT_INFO);
         });
         headerTitleTv = new TextView(this);
-        com.metrogram.app.util.AppleEmojiCatalog.applyEmojiSpans(this, headerTitleTv, chatTitle.toUpperCase(), ThemeManager.dp(this, 20), tgEmojiMap);
-        headerTitleTv.setTextSize(ThemeManager.sp(this, 16));
+        com.metrogram.app.util.AppleEmojiCatalog.applyEmojiSpans(this, headerTitleTv, chatTitle.toUpperCase(java.util.Locale.getDefault()), ThemeManager.dp(this, 20), tgEmojiMap);
+        headerTitleTv.setTextSize(ThemeManager.sp(this, 20));
         headerTitleTv.setIncludeFontPadding(false);
-        headerTitleTv.setTypeface(Typeface.DEFAULT_BOLD);
+        headerTitleTv.setTypeface(ThemeManager.lightTypeface());
+        if (android.os.Build.VERSION.SDK_INT >= 21) headerTitleTv.setLetterSpacing(0f);
         headerTitleTv.setTextColor(ThemeManager.textColor(this));
         headerTitleTv.setSingleLine(true);
         headerTitleTv.setEllipsize(TextUtils.TruncateAt.END);
 
         typingStatusTv = new TextView(this);
-        typingStatusTv.setTextSize(ThemeManager.sp(this, 11.5f));
+        typingStatusTv.setTextSize(ThemeManager.sp(this, 12.5f));
+        typingStatusTv.setTypeface(ThemeManager.lightTypeface());
         typingStatusTv.setIncludeFontPadding(false);
+        typingStatusTv.setPadding(0, ThemeManager.dp(this, 1), 0, 0);
         typingStatusTv.setSingleLine(true);
         typingStatusTv.setEllipsize(TextUtils.TruncateAt.END);
         typingStatusTv.setTextColor(ThemeManager.getAccentColor(this));
@@ -672,9 +708,10 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
         titleWrap.addView(typingStatusTv);
 
         RelativeLayout.LayoutParams twlp = new RelativeLayout.LayoutParams(-1, -2);
-        twlp.addRule(RelativeLayout.RIGHT_OF, btnBack.getId());
+        twlp.addRule(RelativeLayout.ALIGN_PARENT_LEFT);
         twlp.addRule(RelativeLayout.LEFT_OF, titleRightAnchorId);
         twlp.addRule(RelativeLayout.CENTER_VERTICAL);
+        twlp.rightMargin = ThemeManager.dp(this, 8);
         topBar.addView(titleWrap, twlp);
 
         // Кнопки 3 точек
@@ -728,13 +765,12 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
         msgSelectBar.addView(bMsClose, mslp);
 
         RelativeLayout.LayoutParams mblp = new RelativeLayout.LayoutParams(-1, -2);
-        mblp.addRule(RelativeLayout.RIGHT_OF, btnBack.getId());
+        mblp.addRule(RelativeLayout.ALIGN_PARENT_LEFT);
         mblp.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
         mblp.addRule(RelativeLayout.CENTER_VERTICAL);
-        mblp.leftMargin = ThemeManager.dp(this, 10);
         topBar.addView(msgSelectBar, mblp);
 
-        RelativeLayout.LayoutParams tplp = new RelativeLayout.LayoutParams(-1, ThemeManager.dp(this, 56));
+        RelativeLayout.LayoutParams tplp = new RelativeLayout.LayoutParams(-1, -2);
         tplp.addRule(RelativeLayout.ALIGN_PARENT_TOP);
         root.addView(topBar, tplp);
 
@@ -901,7 +937,25 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
         normalFormBar.addView(btnEmoji, emlp);
 
         msgInput = new EditText(this);
-        msgInput.clearFocus();
+        msgInput.setFocusable(true);
+        msgInput.setFocusableInTouchMode(true);
+        msgInput.setOnTouchListener((v, ev) -> {
+            if (ev.getAction() == MotionEvent.ACTION_UP && ThemeManager.isWindowsMobileChatStyle(ChatActivity.this)) {
+                v.requestFocus();
+                v.postDelayed(() -> {
+                    if (msgInput == null) return;
+                    if (!msgInput.hasFocus()) msgInput.requestFocus();
+                    try {
+                        android.view.inputmethod.InputMethodManager imm =
+                            (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                        if (imm != null) {
+                            imm.showSoftInput(msgInput, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+                        }
+                    } catch (Exception ignored) {}
+                }, 80);
+            }
+            return false;
+        });
         msgInput.setHint(Strings.get(this, "write_msg"));
         msgInput.setBackgroundColor(0xFFFFFFFF);
         msgInput.setTextColor(0xFF000000);
@@ -1117,16 +1171,19 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
         wmInputRow.setOrientation(LinearLayout.HORIZONTAL);
         wmInputRow.setGravity(Gravity.END);
         wmInputRow.setBackgroundColor(Color.TRANSPARENT);
-        wmInputRow.setPadding(ThemeManager.dp(this, 84), ThemeManager.dp(this, 4), ThemeManager.dp(this, 8), ThemeManager.dp(this, 4));
+        wmInputRow.setPadding(ThemeManager.dp(this, 76), ThemeManager.dp(this, 4), 0, ThemeManager.dp(this, 4));
         wmInputRow.setVisibility(View.GONE);
+        wmFooterWrap = new LinearLayout(this);
+        wmFooterWrap.setOrientation(LinearLayout.VERTICAL);
+        wmFooterWrap.setBackgroundColor(Color.TRANSPARENT);
+        wmFooterWrap.addView(wmInputRow, new LinearLayout.LayoutParams(-1, -2));
 
         LinearLayout bottomDock = new LinearLayout(this);
+        bottomDockRef = bottomDock;
         bottomDock.setId(ThemeManager.genId());
         bottomDock.setOrientation(LinearLayout.VERTICAL);
         bottomBar.setMinimumHeight(ThemeManager.dp(this, 44));
-        bottomDock.addView(wmInputRow, new LinearLayout.LayoutParams(-1, -2));
         bottomDock.addView(bottomBar, new LinearLayout.LayoutParams(-1, -2));
-        applyChatStyle();
 
         botKeyboardScroll = new android.widget.ScrollView(this) {
             @Override
@@ -1182,6 +1239,7 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
         bottomDock.addView(mentionPopup, 0, new LinearLayout.LayoutParams(-1, -2));
 
         bottomDock.addView(replyBar, 0, new LinearLayout.LayoutParams(-1, -2));
+        applyChatStyle();
 
         searchNavBar = new LinearLayout(this);
         searchNavBar.setId(ThemeManager.genId());
@@ -1734,12 +1792,30 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
         listView.setCacheColorHint(Color.TRANSPARENT);
         listView.setSelector(android.R.color.transparent);
         listView.setItemsCanFocus(true);
-        listView.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        listView.setFocusable(false);
+        listView.setFocusableInTouchMode(false);
+        listView.setDescendantFocusability(ViewGroup.FOCUS_BEFORE_DESCENDANTS);
         listView.setTranscriptMode(AbsListView.TRANSCRIPT_MODE_DISABLED);
         listView.setPadding(ThemeManager.dp(this, 8), ThemeManager.dp(this, 8), ThemeManager.dp(this, 8), ThemeManager.dp(this, 8));
         listView.setClipToPadding(false);
+        if (wmFooterWrap != null) {
+            listView.addFooterView(wmFooterWrap, null, false);
+        }
         adapter = new MessageAdapter();
         listView.setAdapter(adapter);
+        listView.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (ThemeManager.isWindowsMobileChatStyle(ChatActivity.this)
+                    && ob > 0 && (ob - b) > ThemeManager.dp(ChatActivity.this, 100)
+                    && msgInput != null && msgInput.getVisibility() == View.VISIBLE && msgInput.hasFocus()) {
+                listView.post(() -> {
+                    if (msgInput != null) {
+                        if (!msgInput.hasFocus()) msgInput.requestFocus();
+                        int last = Math.max(0, listView.getCount() - 1);
+                        listView.setSelection(last);
+                    }
+                });
+            }
+        });
         listView.setVisibility(View.INVISIBLE);
         listView.setOnScrollListener(new AbsListView.OnScrollListener() {
             @Override
@@ -3181,7 +3257,7 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
                         java.util.Collections.sort(messages, (a, b) -> Long.compare(a.id, b.id));
                         mergeAlbums();
                         adapter.notifyDataSetChanged();
-                        listView.setSelection(messages.size() - 1);
+                        listView.setSelection(Math.max(0, listView.getCount() - 1));
                     }
                 } catch (Exception ignored) {}
             }
@@ -3252,25 +3328,25 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
                                 boolean contentChanged = mediaChanged || !exBtns.equals(upBtns) || !exRich.equals(upRich) || !ex.text.equals(updated.text) || !ex.html.equals(updated.html);
                                 boolean structChanged = contentChanged || pollChanged || ex.edited != updated.edited || (!ex.reactions.equals(updated.reactions) || !ex.chosenReactions.equals(updated.chosenReactions)) || ex.read != updated.read || ex.pending != updated.pending || ex.failed != updated.failed || ex.uploading != updated.uploading;
                                 if (structChanged) {
-                                    View visRow = (contentChanged && initialLoadDone && !ThemeManager.isLegacyAnimations(ChatActivity.this) && !animatingUpdateIds.contains(ex.id))
+                                    View visRow = (contentChanged && initialLoadDone && android.os.SystemClock.uptimeMillis() >= chatEnterAnimUntilMs && !ThemeManager.isLegacyAnimations(ChatActivity.this) && !animatingUpdateIds.contains(ex.id))
                                         ? findVisibleRowForMsg(ex.id) : null;
                                     if (visRow != null) {
                                         final MessageItem fEx = ex;
                                         final MessageItem fUp = updated;
                                         final boolean fMediaChanged = mediaChanged;
                                         animatingUpdateIds.add(fEx.id);
-                                        float camDist = 3200f * getResources().getDisplayMetrics().density;
+                                        float camDist = 2800f * getResources().getDisplayMetrics().density;
                                         float shiftX = ThemeManager.dp(ChatActivity.this, 14);
                                         visRow.animate().cancel();
                                         visRow.setPivotX(fEx.out ? Math.max(1f, visRow.getWidth()) : 0f);
                                         visRow.setPivotY(Math.max(1f, visRow.getHeight() * 0.5f));
                                         visRow.setCameraDistance(camDist);
                                         visRow.animate()
-                                            .rotationY(fEx.out ? 80f : -80f)
+                                            .rotationY(fEx.out ? -50f : 50f)
                                             .alpha(0f)
                                             .translationX(fEx.out ? shiftX : -shiftX)
-                                            .setDuration(155)
-                                            .setInterpolator(new android.view.animation.AccelerateInterpolator(1.5f))
+                                            .setDuration(250)
+                                            .setInterpolator(com.metrogram.app.ui.MetroTurnstile.BROCKMANN_IN_EXPO)
                                             .start();
                                         final int oldH = visRow.getHeight();
                                         visRow.postDelayed(() -> {
@@ -3280,7 +3356,7 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
                                             turnstileOldHeights.put(fEx.id, oldH);
                                             turnstileEnterIds.add(fEx.id);
                                             if (adapter != null) adapter.notifyDataSetChanged();
-                                        }, 160L);
+                                        }, 255L);
                                     } else if (!animatingUpdateIds.contains(ex.id)) {
                                         applyUpdatedMsgFields(ex, updated, mediaChanged);
                                         addedNew = true;
@@ -3336,6 +3412,7 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
                 if (!initialLoadDone) {
                     for (MessageItem mi : messages) animatedIds.add(mi.id);
                     initialLoadDone = true;
+                    updateBottomJoinState();
                 }
                 if (addedNew) {
                     java.util.Collections.sort(messages, (a, b) -> Long.compare(a.id, b.id));
@@ -3369,17 +3446,26 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
                             pendingJumpMsgId = 0;
                             jumpToMsgIdOrFetch(jId);
                         } else if (!messages.isEmpty()) {
-                            listView.setSelection(messages.size() - 1);
+                            listView.setSelection(Math.max(0, listView.getCount() - 1));
                         }
                         listView.setAlpha(1f);
                         listView.setVisibility(View.VISIBLE);
-                        com.metrogram.app.ui.MetroTurnstile.playListRowsEnter(listView, 15);
+                        if (initialLoadDone && !messages.isEmpty() && !ThemeManager.isLegacyAnimations(ChatActivity.this)) {
+                            chatEnterAnimUntilMs = android.os.SystemClock.uptimeMillis() + 650L;
+                            handler.removeCallbacks(pollTask);
+                            handler.postDelayed(pollTask, 2500);
+                            com.metrogram.app.ui.MetroTurnstile.playListRowsEnter(listView, 15);
+                        }
                     });
                 }
             } else if (firstReveal) {
                 if (chatLoader != null) chatLoader.setVisibility(View.GONE);
                 listView.setVisibility(View.VISIBLE);
-                if (!messages.isEmpty()) com.metrogram.app.ui.MetroTurnstile.playListRowsEnter(listView, 15);
+                // Do not play entrance animation until real loading completes (initialLoadDone)
+                if (initialLoadDone && !messages.isEmpty() && !ThemeManager.isLegacyAnimations(ChatActivity.this)) {
+                    chatEnterAnimUntilMs = android.os.SystemClock.uptimeMillis() + 650L;
+                    com.metrogram.app.ui.MetroTurnstile.playListRowsEnter(listView, 15);
+                }
             }
         });
     }
@@ -4215,6 +4301,12 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
         exitSearchMode();
     }
 
+    private boolean shouldShowBotStartButton() {
+        if (!isChatMember || !isBotChat || botStartTriggered) return false;
+        if (pendingBotStartParam != null && !pendingBotStartParam.isEmpty()) return true;
+        return initialLoadDone && messages.isEmpty();
+    }
+
     private void updateBottomJoinState() {
         if (normalFormBar == null || channelBottomBar == null || joinBottomBar == null) return;
         if (isSearchMode) return;
@@ -4224,6 +4316,14 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
             joinBottomBar.setVisibility(View.VISIBLE);
             if (btnJoinChat != null) {
                 btnJoinChat.setText("channel".equals(chatType) ? (Strings.isEn(this) ? "FOLLOW" : "ПОДПИСАТЬСЯ") : (Strings.isEn(this) ? "JOIN" : "ВСТУПИТЬ"));
+                btnJoinChat.setBackgroundColor(ThemeManager.getAccentColor(this));
+            }
+        } else if (shouldShowBotStartButton()) {
+            normalFormBar.setVisibility(View.GONE);
+            channelBottomBar.setVisibility(View.GONE);
+            joinBottomBar.setVisibility(View.VISIBLE);
+            if (btnJoinChat != null) {
+                btnJoinChat.setText(Strings.isEn(this) ? "START" : "СТАРТ");
                 btnJoinChat.setBackgroundColor(ThemeManager.getAccentColor(this));
             }
         } else {
@@ -4241,6 +4341,25 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
 
     private void performJoinChat() {
         if (btnJoinChat == null) return;
+        if (shouldShowBotStartButton()) {
+            final String paramToSend = pendingBotStartParam != null ? pendingBotStartParam : "";
+            btnJoinChat.setEnabled(false);
+            btnJoinChat.setText(Strings.isEn(this) ? "Starting..." : "Запуск...");
+            ApiClient.getJson(this, "/send_bot_start?id=" + ApiClient.enc(chatId) + "&param=" + ApiClient.enc(paramToSend), (c, j, e) -> {
+                btnJoinChat.setEnabled(true);
+                if (c == 200 && j != null && j.optBoolean("ok", false)) {
+                    botStartTriggered = true;
+                    pendingBotStartParam = "";
+                    updateBottomJoinState();
+                    fetchMessages(true);
+                } else {
+                    updateBottomJoinState();
+                    String err = j != null ? j.optString("error", "") : "";
+                    android.widget.Toast.makeText(this, !err.isEmpty() ? err : (Strings.isEn(this) ? "Failed to start bot" : "Не удалось запустить бота"), android.widget.Toast.LENGTH_SHORT).show();
+                }
+            });
+            return;
+        }
         btnJoinChat.setEnabled(false);
         btnJoinChat.setText(Strings.isEn(this) ? "Joining..." : "Подключение...");
         ApiClient.getJson(this, "/join_chat?id=" + ApiClient.enc(chatId), (c, j, e) -> {
@@ -4506,7 +4625,16 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
             pinBarWrap.setVisibility(View.GONE);
             return;
         }
+        boolean wasHidden = pinBarWrap.getVisibility() != View.VISIBLE;
         pinBarWrap.setVisibility(View.VISIBLE);
+        if (wasHidden && !ThemeManager.isLegacyAnimations(this)) {
+            pinBarWrap.post(() -> {
+                if (pinBarWrap != null && pinBarWrap.getVisibility() == View.VISIBLE) {
+                    com.metrogram.app.ui.MetroTurnstile.playEnter(
+                        java.util.Collections.singletonList((View) pinBarWrap), 0, 0);
+                }
+            });
+        }
         JSONObject cur = pinnedItems.get(pinnedIdx % pinnedItems.size());
         String suffix = pinnedItems.size() > 1 ? (" #" + (pinnedIdx + 1) + "/" + pinnedItems.size()) : "";
         pinTitleTv.setText(Strings.get(this, "pinned_msg") + suffix);
@@ -4559,6 +4687,7 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
                 linkedChatTitle = j.optString("linked_chat_title", "");
                 btnDiscuss.setAlpha(linkedChatId.isEmpty() ? 0.35f : 1f);
                 isChatMember = j.optBoolean("is_member", true);
+                isBotChat = isBotChat || j.optBoolean("is_bot", false);
                 updateBottomJoinState();
                 canCreateTopic = j.optBoolean("can_create_topic", false);
                 if (!isCommentThread && j.optBoolean("is_forum", false)) {
@@ -6047,22 +6176,22 @@ public class ChatActivity extends com.metrogram.app.ui.SwipeBackActivity impleme
                                 }
                             }
                         }
-                        float camDist = 3200f * getResources().getDisplayMetrics().density;
-                        float shiftX = ThemeManager.dp(ChatActivity.this, 22);
+                        float camDist = 2800f * getResources().getDisplayMetrics().density;
+                        float shiftX = ThemeManager.dp(ChatActivity.this, 20);
                         row.setPivotX(fromRight ? Math.max(1f, row.getWidth()) : 0f);
                         row.setPivotY(Math.max(1f, row.getHeight() * 0.5f));
                         row.setCameraDistance(camDist);
-                        row.setRotationY(fromRight ? -72f : 72f);
+                        row.setRotationY(fromRight ? -35f : 35f);
                         row.setTranslationX(fromRight ? -shiftX : shiftX);
                         android.animation.AnimatorSet as = new android.animation.AnimatorSet();
                         as.playTogether(
-                            android.animation.ObjectAnimator.ofFloat(row, "rotationY", fromRight ? -72f : 72f, 0f),
+                            android.animation.ObjectAnimator.ofFloat(row, "rotationY", fromRight ? -35f : 35f, 0f),
                             android.animation.ObjectAnimator.ofFloat(row, "alpha", 0f, 1f),
                             android.animation.ObjectAnimator.ofFloat(row, "translationX", fromRight ? -shiftX : shiftX, 0f)
                         );
-                        row.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-                        as.setDuration(400);
-                        as.setInterpolator(com.metrogram.app.ui.MetroTurnstile.EASE_OUT_QUINT);
+                        if (android.os.Build.VERSION.SDK_INT >= 23) row.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+                        as.setDuration(300);
+                        as.setInterpolator(com.metrogram.app.ui.MetroTurnstile.BROCKMANN_OUT_EXPO);
                         as.addListener(new android.animation.AnimatorListenerAdapter() {
                             @Override public void onAnimationEnd(android.animation.Animator animation) { row.setLayerType(View.LAYER_TYPE_NONE, null); }
                             @Override public void onAnimationCancel(android.animation.Animator animation) { row.setLayerType(View.LAYER_TYPE_NONE, null); }
